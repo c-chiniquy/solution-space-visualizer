@@ -45,7 +45,7 @@ public:
 	void SetPixel(const Genome& coord, byte pixelValue);
 	void ClearPixelValues();
 
-	bool SaveToFile(const std::string& destFolderPath, const std::string& name);
+	void SaveToFile(const std::string& destFolderPath, const std::string& name);
 private:
 	const ig::IGLOContext& context;
 

@@ -30,6 +30,8 @@ void App::Run()
 		});
 	if (context)
 	{
+		ig::SetFatalCallback(std::bind(&App::OnFatal, this, std::placeholders::_1));
+
 		mainloop.SetWindowMinimizedBehaviour(ig::MainLoop::WindowMinimizedBehaviour::SkipDraw);
 
 		mainloop.Run(*context,
@@ -40,6 +42,11 @@ void App::Run()
 			std::bind(&App::FixedUpdate, this),
 			std::bind(&App::OnEvent, this, std::placeholders::_1));
 	}
+}
+
+void App::OnFatal(const std::string& message)
+{
+	ig::PopupMessage(message + "\n\nApp will now exit.", "Fatal error", context.get());
 }
 
 void App::InitRenderTarget()
@@ -1248,7 +1255,6 @@ void App::UpdateImgui()
 						ImGui::Text(ig::ToString("Number of dimensions: ", numDimensions).c_str());
 					}
 
-					static bool saveSuccess = 0;
 					const std::string destFolder = Constants::savedImagesDirectory;
 					if (numDimensions == 1 || numDimensions == 2 || numDimensions == 3)
 					{
@@ -1259,7 +1265,7 @@ void App::UpdateImgui()
 						ImGui::Text(ig::ToString("Number of images to be saved: ", numImages).c_str());
 						if (ImGui::Button((numDimensions == 3) ? strMulti : strSingle))
 						{
-							saveSuccess = fitnessTexture->SaveToFile(destFolder, "image");
+							fitnessTexture->SaveToFile(destFolder, "image");
 							ImGui::OpenPopup("Save Image Result");
 						}
 					}
@@ -1271,7 +1277,7 @@ void App::UpdateImgui()
 					{
 						if (!ig::DirectoryExists(destFolder))
 						{
-							ig::CreateDirectory(destFolder);
+							if (!ig::CreateDirectory(destFolder)) ig::Fatal("Failed to create directory: " + destFolder);
 						}
 						std::string fullpath = ig::GetCurrentPath() + "/" + destFolder;
 						std::u16string fullpath_u16 = ig::utf8_to_utf16(fullpath);
@@ -1281,23 +1287,15 @@ void App::UpdateImgui()
 					ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 					if (ImGui::BeginPopupModal("Save Image Result", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 					{
-						const std::string strFailed = ig::ToString("Failed to save image(s) to ", destFolder).c_str();
 						const std::string strSuccess = ig::ToString("Successfully saved image to ", destFolder).c_str();
 						const std::string strSuccessMulti = ig::ToString("Successfully saved image sequence to ", destFolder).c_str();
-						if (saveSuccess)
+						if (numDimensions == 3)
 						{
-							if (numDimensions == 3)
-							{
-								ImGui::Text(strSuccessMulti.c_str());
-							}
-							else
-							{
-								ImGui::Text(strSuccess.c_str());
-							}
+							ImGui::Text(strSuccessMulti.c_str());
 						}
 						else
 						{
-							ImGui::Text(strFailed.c_str());
+							ImGui::Text(strSuccess.c_str());
 						}
 						if (ImGui::Button("OK", ImVec2(120, 0)))
 						{

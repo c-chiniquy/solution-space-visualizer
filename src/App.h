@@ -50,7 +50,7 @@ private:
 	void Update(double elapsedTime);
 	void FixedUpdate();
 	void Draw();
-	void Physics();
+	void OnFatal(const std::string& message);
 
 	// App
 	enum class AppState

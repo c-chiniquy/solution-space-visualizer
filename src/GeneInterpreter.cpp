@@ -1,7 +1,6 @@
 #include "iglo.h"
 #include "iglo_batch_renderer.h"
 #include "box2d.h"
-#include "stdexcept"
 #include "Car.h"
 #include "GeneticAlgorithm.h"
 #include "GeneInterpreter.h"
@@ -124,7 +123,7 @@ CarDesc GeneInterpreter::InterpretGenome(const Genome& genome, const CarDesc& de
 		if (geneIndex >= genome.values.size() ||
 			genome.values.size() == 0)
 		{
-			throw std::invalid_argument("Attempted to access a genome value that is out of range.");
+			ig::Fatal("Attempted to access a genome value that is out of range.");
 		}
 		uint16_t v = genome.values[geneIndex];
 		float practicalValue = InterpretGene(v, id);
@@ -178,7 +177,7 @@ unsigned int GeneInterpreter::GetNumGenesEnabled() const
 
 bool GeneInterpreter::GetGeneEnabled(GeneID id) const
 {
-	if ((unsigned int)id >= numGeneIDs) throw std::invalid_argument("Provided gene ID is out of bounds.");
+	if ((unsigned int)id >= numGeneIDs) ig::Fatal("Given gene ID is out of bounds.");
 	return (geneMask & ((uint64_t)1 << (uint32_t)id));
 }
 
@@ -206,12 +205,12 @@ size_t GeneInterpreter::GetGeneIndex(GeneID id) const
 
 		geneIndex++;
 	}
-	throw std::invalid_argument("Bad argument: Provided gene ID has no index, because it is not enabled.");
+	ig::Fatal("Bad argument: Provided gene ID has no index, because it is not enabled.");
 }
 
 GeneID GeneInterpreter::GetGeneID(size_t index) const
 {
-	if (index >= GetNumGenesEnabled()) throw std::invalid_argument("Bad argument: Index out of bounds.");
+	if (index >= GetNumGenesEnabled()) ig::Fatal("Bad argument: Index out of bounds.");
 
 	size_t geneIndex = 0;
 	for (uint32_t i = 0; i < numGeneIDs; i++)
@@ -223,6 +222,6 @@ GeneID GeneInterpreter::GetGeneID(size_t index) const
 
 		geneIndex++;
 	}
-	throw std::invalid_argument("Bad argument: Index out of bounds.");
+	ig::Fatal("Bad argument: Index out of bounds.");
 }
 

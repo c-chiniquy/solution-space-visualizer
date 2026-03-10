@@ -1,4 +1,4 @@
-#include "iglo_utility.h"
+#include "iglo.h"
 #include "GeneticAlgorithm.h"
 
 
@@ -87,7 +87,7 @@ bool CompareGenomes(const Genome& a, const Genome& b)
 
 void GeneticAlgorithm::NextGeneration()
 {
-	if (pop.size() != desc.popSize || desc.popSize == 0) throw std::runtime_error("Something is wrong");
+	if (pop.size() != desc.popSize || desc.popSize == 0) ig::Fatal("Something is wrong");
 
 	currentGeneration++;
 
@@ -141,7 +141,7 @@ size_t GeneticAlgorithm::RouletteSelection()
 		if (roulette < pop.at(i).fitness) return i;
 		roulette -= pop.at(i).fitness;
 	}
-	throw std::runtime_error("This should be impossible.");
+	ig::Fatal("This should be impossible.");
 }
 
 void GeneticAlgorithm::Mutate(Genome& in_out_genome)
@@ -169,7 +169,7 @@ void GeneticAlgorithm::GenerateOffspring(const Genome& parentA, const Genome& pa
 	if (parentA.values.size() != parentB.values.size() ||
 		parentA.values.size() != numGenesEnabled)
 	{
-		throw std::runtime_error("Something isn't right");
+		ig::Fatal("Something isn't right");
 	}
 
 	Genome outA;
@@ -230,7 +230,7 @@ float GeneticAlgorithm::CalcAvarageFitness(const std::vector<Genome>& pop)
 
 size_t GeneticAlgorithm::FindLeastFitIndividual(const std::vector<Genome>& pop)
 {
-	if (pop.size() == 0) throw std::runtime_error("Unable to find least fit individual, population count is 0.");
+	if (pop.size() == 0) ig::Fatal("Unable to find least fit individual, population count is 0.");
 
 	byte worst = pop.at(0).fitness;
 	size_t worstIndex = 0;

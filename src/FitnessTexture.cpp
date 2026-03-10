@@ -362,7 +362,7 @@ void FitnessTexture::SetPixel(const Genome& coord, byte pixelValue)
 	if (pixels.size() == 0) return;
 
 	size_t index = GetPixelIndex(coord);
-	if (index >= pixels.size()) throw std::runtime_error("Attempted to set a pixel out of bounds.");
+	if (index >= pixels.size()) ig::Fatal("Attempted to set an out-of-bounds pixel.");
 	pixels[index] = pixelValue;
 }
 
@@ -374,17 +374,13 @@ void FitnessTexture::ClearPixelValues()
 	}
 }
 
-bool FitnessTexture::SaveToFile(const std::string& destFolderPath, const std::string& name)
+void FitnessTexture::SaveToFile(const std::string& destFolderPath, const std::string& name)
 {
-	if (pixels.size() == 0) return false;
+	if (pixels.size() == 0) ig::Fatal("No pixel data to save");
 
 	if (!ig::DirectoryExists(destFolderPath))
 	{
-		if (!ig::CreateDirectory(destFolderPath))
-		{
-			ig::Print(ig::ToString("Failed to create directory: ", destFolderPath, "\n"));
-			return false;
-		}
+		if (!ig::CreateDirectory(destFolderPath)) ig::Fatal("Failed to create directory: " + destFolderPath);
 	}
 
 	for (uint32_t depthSlice = 0; depthSlice < depth; depthSlice++)
@@ -393,13 +389,11 @@ bool FitnessTexture::SaveToFile(const std::string& destFolderPath, const std::st
 		imageDesc.extent = ig::Extent2D(width, height);
 		imageDesc.format = ig::Format::BYTE;
 		std::unique_ptr<ig::Image> image = ig::Image::CreateWrapped(&pixels.at((size_t)width * (size_t)height * (size_t)depthSlice), imageDesc);
-		if (!image) return false;
+		if (!image) ig::Fatal("Failed to create wrapped image");
 
 		std::string sliceStr = ig::ToString(depthSlice);
 		if (depth == 1) sliceStr = "";
 		std::string filepathStr = destFolderPath + "/" + name + sliceStr + ".png";
-		if (!image->SaveToFile(filepathStr)) return false;
+		if (!image->SaveToFile(filepathStr)) ig::Fatal("Failed to save image to: " + filepathStr);
 	}
-
-	return true;
 }
