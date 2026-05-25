@@ -1,7 +1,7 @@
 #include "App.h"
 
 // Agility SDK path and version
-extern "C" { __declspec(dllexport) extern const UINT D3D12SDKVersion = 717; }
+extern "C" { __declspec(dllexport) extern const UINT D3D12SDKVersion = 619; }
 extern "C" { __declspec(dllexport) extern const char* D3D12SDKPath = ".\\D3D12\\"; }
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -97,12 +97,12 @@ void App::Start()
 		ImGui_ImplWin32_Init(context->GetWindowHWND());
 
 		ig::DescriptorHeap& heap = context->GetDescriptorHeap();
-		imguiDescriptor = heap.AllocatePersistent(ig::DescriptorType::Texture_SRV);
+		imguiDescriptor = heap.AllocatePersistent(ig::DescriptorType::Resource);
 		ImGui_ImplDX12_Init(
 			context->GetD3D12Device(),
 			context->GetNumFramesInFlight(),
 			ig::GetFormatInfoDXGI(context->GetBackBufferRenderTargetDesc().colorFormats[0]).dxgiFormat,
-			heap.GetD3D12DescriptorHeap_Resources(),
+			heap.GetD3D12DescriptorHeap(ig::DescriptorType::Resource),
 			heap.GetD3D12CPUHandle(imguiDescriptor),
 			heap.GetD3D12GPUHandle(imguiDescriptor));
 		context->SetWndProcHookCallback(WndProcHook);
@@ -1215,7 +1215,7 @@ void App::UpdateImgui()
 			if (ImGui::BeginTabItem("Graphics"))
 			{
 				ImGui::SeparatorText(ig::ToString("iglo v" IGLO_VERSION_STRING " " IGLO_GRAPHICS_API_STRING).c_str());
-				const char* presentModeItems[] = { "Immediate With Tearing", "Immediate", "Vsync" };
+				const char* presentModeItems[] = { "Immediate", "Mailbox", "Vsync" };
 				if (ImGui::Combo("Present mode", (int*)&settings.presentMode, presentModeItems, IM_ARRAYSIZE(presentModeItems)))
 				{
 					ApplyIgloSettings();
