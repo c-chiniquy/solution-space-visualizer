@@ -25,14 +25,14 @@ void App::Run()
 		},
 		ig::RenderSettings
 		{
-			.presentMode = ig::PresentMode::Immediate,
+			.presentMode = ig::PresentMode::Mailbox,
 			.backBufferFormat = ig::Format::BYTE_BYTE_BYTE_BYTE_BGRA,
 		});
 	if (context)
 	{
 		ig::SetFatalCallback(std::bind(&App::OnFatal, this, std::placeholders::_1));
 
-		mainloop.SetWindowMinimizedBehaviour(ig::MainLoop::WindowMinimizedBehaviour::SkipDraw);
+		mainloop.SetWindowMinimizedBehaviour(ig::WindowMinimizedBehaviour::SkipDraw);
 
 		mainloop.Run(*context,
 			std::bind(&App::Start, this),
@@ -60,7 +60,7 @@ void App::InitRenderTarget()
 void App::Start()
 {
 	renderTargetDesc.colorFormats = { ig::Format::BYTE_BYTE_BYTE_BYTE_BGRA };
-	renderTargetDesc.msaa = context->GetMaxMultiSampleCount(renderTargetDesc.colorFormats.at(0));
+	renderTargetDesc.msaa = context->GetMaxMSAA(renderTargetDesc.colorFormats.at(0));
 
 	cmd = ig::CommandList::Create(*context, ig::CommandListType::Graphics);
 

@@ -8,8 +8,8 @@
 
 // -------------------- Version --------------------//
 #define IGLO_VERSION_MAJOR 0
-#define IGLO_VERSION_MINOR 5
-#define IGLO_VERSION_PATCH 1
+#define IGLO_VERSION_MINOR 8
+#define IGLO_VERSION_PATCH 0
 
 #define IGLO_STRINGIFY_HELPER(x) #x
 #define IGLO_STRINGIFY(x) IGLO_STRINGIFY_HELPER(x)
@@ -23,6 +23,7 @@
 
 #include <queue>
 #include <mutex>
+#include <atomic>
 
 namespace ig
 {
@@ -79,6 +80,7 @@ namespace ig
 	enum class BarrierLayout : uint64_t;
 	enum class SimpleBarrier;
 	struct SimpleBarrierInfo;
+	struct TextureCopyLocation;
 	class CommandList;
 	struct TempBuffer;
 	class UploadHeap;
@@ -100,15 +102,15 @@ namespace ig
 	class IGLOContext;
 
 	// -------------------- Constants --------------------//
-	constexpr uint32_t MAX_SIMULTANEOUS_RENDER_TARGETS = 8;
-	constexpr uint32_t MAX_QUEUED_BARRIERS_PER_TYPE = 16;
-	constexpr uint32_t MAX_VERTEX_BUFFER_BIND_SLOTS = 32;
-	constexpr uint32_t MAX_COMMAND_LISTS_PER_SUBMIT = 64;
+	inline constexpr uint32_t MAX_SIMULTANEOUS_RENDER_TARGETS = 8;
+	inline constexpr uint32_t MAX_QUEUED_BARRIERS_PER_TYPE = 16;
+	inline constexpr uint32_t MAX_VERTEX_BUFFER_BIND_SLOTS = 32;
+	inline constexpr uint32_t MAX_COMMAND_LISTS_PER_SUBMIT = 64;
 
 	// The guaranteed minimum push constant size is 256 bytes in D3D12 and 128 bytes in Vulkan 1.3.
 	// To ensure cross-compatibility, we cap the maximum at 128 bytes.
 	// Push constants should not be used for large data transfers anyway.
-	constexpr uint64_t MAX_PUSH_CONSTANTS_BYTE_SIZE = 128;
+	inline constexpr uint64_t MAX_PUSH_CONSTANTS_BYTE_SIZE = 128;
 
 
 	// -------------------- Pick Graphics API --------------------//
@@ -137,7 +139,7 @@ namespace ig
 #define IGLO_GRAPHICS_API_STRING "Vulkan"
 #endif
 
-// -------------------- Backend Header Dependencies --------------------//
+	// -------------------- Backend Header Dependencies --------------------//
 
 	enum class DescriptorType
 	{
@@ -200,7 +202,7 @@ namespace ig
 {
 	// Callbacks
 	using CallbackModalLoop = std::function<void()>;
-	using CallbackOnDeviceRemoved = std::function<void(const std::string& deviceRemovalReason)>;
+	using CallbackOnDeviceLost = std::function<void()>;
 
 	void PopupMessage(const std::string& message, const std::string& caption = "", const IGLOContext* parent = nullptr);
 
@@ -802,6 +804,8 @@ namespace ig
 		DEPTHFORMAT_UINT24_BYTE, // 24-bit unsigned normalized integer for depth component, 8-bit unsigned non normalized integer for stencil component.
 		DEPTHFORMAT_FLOAT,  // 32-bit float for depth component
 		DEPTHFORMAT_FLOAT_BYTE, // 32-bit float for depth component, 8-bit unsigned non normalized integer for stencil component.
+
+		COUNT, // Not a format. Used to keep count.
 	};
 
 	enum class IndexFormat
@@ -912,7 +916,6 @@ namespace ig
 		uint32_t GetHeight() const { return desc.extent.height; }
 		Format GetFormat() const { return desc.format; }
 		uint32_t GetMipLevels() const { return desc.mipLevels; }
-		bool HasMipmaps() const { return desc.mipLevels > 1; }
 		uint32_t GetNumFaces() const { return desc.numFaces; }
 		bool IsCubemap() const { return desc.isCubemap; }
 
@@ -938,7 +941,7 @@ namespace ig
 		// Gets the byte size of this image (including all faces and mipLevels).
 		size_t GetSize() const { return size; }
 
-		// Gets the byte size of a mipmap slice. 'mipIndex' is zero based.
+		// Gets the byte size of a mip slice. 'mipIndex' is zero based.
 		size_t GetMipSize(uint32_t mipIndex) const;
 		uint32_t GetMipRowPitch(uint32_t mipIndex) const;
 		Extent2D GetMipExtent(uint32_t mipIndex) const;
@@ -946,8 +949,7 @@ namespace ig
 		void* GetPixels() const { return (void*)pixelsPtr; }
 
 		// Gets the pixel data starting at specified mip index and face index.
-		// faceIndex=0, mipIndex=0 will get the pixels located at the first mip at the first face.
-		void* GetMipPixels(uint32_t faceIndex, uint32_t mipIndex) const;
+		void* GetPixelsAtSubresource(uint32_t faceIndex, uint32_t mipIndex) const;
 
 		bool IsWrapped() const { return ownership == PixelOwnership::Wrapped; }
 
@@ -1056,13 +1058,13 @@ namespace ig
 		static std::unique_ptr<Texture> Create(const IGLOContext&, const TextureDesc&);
 
 		static std::unique_ptr<Texture> LoadFromFile(const IGLOContext&, CommandList&,
-			const std::string& filename, bool generateMipmaps = true, bool sRGB = false);
+			const std::string& filename, bool generateMips = false, bool sRGB = false);
 
 		static std::unique_ptr<Texture> LoadFromMemory(const IGLOContext&, CommandList&,
-			const byte* fileData, size_t numBytes, bool generateMipmaps = true, bool sRGB = false);
+			const byte* fileData, size_t numBytes, bool generateMips = false, bool sRGB = false);
 
 		static std::unique_ptr<Texture> LoadFromMemory(const IGLOContext&, CommandList&,
-			const Image& image, bool generateMipmaps = true);
+			const Image& image, bool generateMips = false);
 
 		// Creates a non-owning wrapper for existing graphics API resources and descriptors.
 		// NOTE: This texture has no ownership over its resources/descriptors, and will not free them when destroyed.
@@ -1111,10 +1113,11 @@ namespace ig
 
 		ID3D12Resource* GetD3D12Resource() const;
 
-		static D3D12_SHADER_RESOURCE_VIEW_DESC GenerateD3D12Desc_SRV(Format, MSAA, uint32_t mipLevels, uint32_t numFaces, bool isCubemap);
-		static D3D12_UNORDERED_ACCESS_VIEW_DESC GenerateD3D12Desc_UAV(Format, MSAA, uint32_t numFaces);
-		static D3D12_RENDER_TARGET_VIEW_DESC GenerateD3D12Desc_RTV(Format, MSAA, uint32_t numFaces);
-		static D3D12_DEPTH_STENCIL_VIEW_DESC GenerateD3D12Desc_DSV(Format, MSAA, uint32_t numFaces);
+		static D3D12_SHADER_RESOURCE_VIEW_DESC GenerateD3D12Desc_SRV(Format, MSAA, bool isCubemap, uint32_t numFaces,
+			uint32_t baseMip = 0, uint32_t mipLevels = IGLO_UINT32_MAX);
+		static D3D12_UNORDERED_ACCESS_VIEW_DESC GenerateD3D12Desc_UAV(Format, MSAA, uint32_t numFaces, uint32_t mipIndex = 0);
+		static D3D12_RENDER_TARGET_VIEW_DESC GenerateD3D12Desc_RTV(Format, MSAA, uint32_t numFaces, uint32_t mipIndex = 0);
+		static D3D12_DEPTH_STENCIL_VIEW_DESC GenerateD3D12Desc_DSV(Format, MSAA, uint32_t numFaces, uint32_t mipIndex = 0);
 #endif
 #ifdef IGLO_VULKAN
 		VkImage GetVulkanImage() const;
@@ -1136,7 +1139,8 @@ namespace ig
 
 		void Impl_Destroy();
 		DetailedResult Impl_Create();
-		DetailedResult GenerateMips(CommandList& cmd, const Image& image);
+		void Impl_ReadPixels(Image& destImage, uint32_t frameIndex);
+		void GenerateMips(CommandList& cmd, const Image& image);
 		uint32_t GetPerFrameArrayLength() const;
 		static DetailedResult ValidateMipGeneration(CommandListType, const Image& image);
 	};
@@ -1295,27 +1299,29 @@ namespace ig
 
 	struct Shader
 	{
+		static constexpr const char* DefaultEntryPointName = "main";
+
 		Shader() = default;
 
-		// Specifying 'entryPointName' is mandatory in Vulkan, but not necessary in D3D12.
-		Shader(const byte* shaderBytecode, size_t bytecodeLength, const std::string& entryPointName = "main")
+		// On Vulkan, you are required to specify 'entryPointName'.
+		// On D3D12, 'entryPointName' is ignored.
+		Shader(const byte* shaderBytecode, size_t bytecodeLength, const char* entryPointName = DefaultEntryPointName)
+			: shaderBytecode(shaderBytecode), bytecodeLength(bytecodeLength), entryPointName(entryPointName)
 		{
-			this->shaderBytecode = shaderBytecode;
-			this->bytecodeLength = bytecodeLength;
-			this->entryPointName = entryPointName;
 		}
 
-		Shader(std::vector<byte>&& shaderBytecode, const std::string& entryPointName) = delete;
-		Shader(const std::vector<byte>& shaderBytecode, const std::string& entryPointName = "main")
+		static Shader FromByteVector(const std::vector<byte>& shaderBytecode)
 		{
-			this->shaderBytecode = shaderBytecode.data();
-			this->bytecodeLength = shaderBytecode.size();
-			this->entryPointName = entryPointName;
+			return Shader(shaderBytecode.data(), shaderBytecode.size());
+		}
+		static Shader FromByteVector(const std::vector<byte>& shaderBytecode, const char* entryPointName)
+		{
+			return Shader(shaderBytecode.data(), shaderBytecode.size(), entryPointName);
 		}
 
 		const byte* shaderBytecode = nullptr;
 		size_t bytecodeLength = 0;
-		std::string entryPointName;
+		const char* entryPointName = DefaultEntryPointName;
 	};
 
 	struct RenderTargetDesc
@@ -1378,8 +1384,8 @@ namespace ig
 		// Vertex shader bytecode and pixel shader bytecode is loaded from file.
 		// You must provide one blend state (BlendDesc) for each expected render texture.
 		static std::unique_ptr<Pipeline> LoadFromFile(const IGLOContext&,
-			const std::string& filepathVS, const std::string& entryPointNameVS,
-			const std::string& filepathPS, const std::string& entryPointNamePS,
+			const std::string& filepathVS, const char* entryPointNameVS,
+			const std::string& filepathPS, const char* entryPointNamePS,
 			const RenderTargetDesc&, const std::vector<VertexElement>&,
 			PrimitiveTopology, DepthDesc, RasterizerDesc, const std::vector<BlendDesc>&);
 
@@ -1475,7 +1481,9 @@ namespace ig
 #ifdef IGLO_D3D12
 		D3D12_CPU_DESCRIPTOR_HANDLE GetD3D12CPUHandle(Descriptor) const;
 		D3D12_GPU_DESCRIPTOR_HANDLE GetD3D12GPUHandle(Descriptor) const;
-		D3D12_CPU_DESCRIPTOR_HANDLE GetD3D12CPUHandle_Reusable_UAV() const;
+		D3D12_CPU_DESCRIPTOR_HANDLE GetD3D12CPUHandle_Reusable_UAV() const; // Reusable UAV heap has a size of 1
+		D3D12_CPU_DESCRIPTOR_HANDLE GetD3D12CPUHandle_Reusable_RTV() const; // Reusable RTV heap has a size of MAX_SIMULTANEOUS_RENDER_TARGETS
+		D3D12_CPU_DESCRIPTOR_HANDLE GetD3D12CPUHandle_Reusable_DSV() const; // Reusable DSV heap has a size of 1
 		ID3D12DescriptorHeap* GetD3D12DescriptorHeap(DescriptorType) const;
 		ID3D12RootSignature* GetD3D12BindlessRootSignature() const { return impl.bindlessRootSignature.Get(); }
 		uint32_t GetD3D12DescriptorSize(DescriptorType) const;
@@ -1595,11 +1603,12 @@ namespace ig
 		ID3D12CommandQueue* GetD3D12CommandQueue(CommandListType type) const { return impl.commandQueues[(uint32_t)type].Get(); }
 #endif
 #ifdef IGLO_VULKAN
-		void RecreateSwapChainSemaphores(uint32_t numFramesInFlight, uint32_t numBackBuffers);
+		DetailedResult RecreateSwapChainSemaphores(uint32_t numFramesInFlight, uint32_t numBackBuffers);
 		void DestroySwapChainSemaphores();
 		Receipt SubmitBinaryWaitSignal(VkSemaphore binarySemaphore);
 		VkResult Present(VkSwapchainKHR swapChain);
 		VkResult AcquireNextVulkanSwapChainImage(VkDevice device, VkSwapchainKHR swapChain, uint64_t timeout);
+		bool CheckDeviceLoss() const;
 		uint32_t GetCurrentBackBufferIndex() { return impl.currentBackBufferIndex; }
 		VkQueue GetVulkanQueue(CommandListType type) const { return impl.queues[(uint32_t)type]; }
 		VkQueue GetVulkanPresentQueue() const { return impl.presentQueue; }
@@ -1641,6 +1650,7 @@ namespace ig
 		NonPixelShading = D3D12_BARRIER_SYNC_NON_PIXEL_SHADING,
 		EmitRaytracingAccelerationStructurePostbuildInfo = D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO,
 		ClearUnorderedAccessView = D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW,
+		Clear = D3D12_BARRIER_SYNC_RENDER_TARGET | D3D12_BARRIER_SYNC_DEPTH_STENCIL | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW,
 		VideoDecode = D3D12_BARRIER_SYNC_VIDEO_DECODE,
 		VideoProcess = D3D12_BARRIER_SYNC_VIDEO_PROCESS,
 		VideoEncode = D3D12_BARRIER_SYNC_VIDEO_ENCODE,
@@ -1651,7 +1661,7 @@ namespace ig
 #ifdef IGLO_VULKAN
 		None = VK_PIPELINE_STAGE_2_NONE,
 		All = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-		Draw = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, //TODO: is this correct?
+		Draw = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
 		IndexInput = VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT,
 		VertexShading = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
 		PixelShading = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
@@ -1661,7 +1671,7 @@ namespace ig
 		Raytracing = VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
 		Copy = VK_PIPELINE_STAGE_2_COPY_BIT,
 		Resolve = VK_PIPELINE_STAGE_2_RESOLVE_BIT,
-		ExecuteIndirect = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, //TODO: is this correct?
+		ExecuteIndirect = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
 		Predication = VK_PIPELINE_STAGE_2_CONDITIONAL_RENDERING_BIT_EXT,
 		AllShading = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
 		NonPixelShading = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
@@ -1669,6 +1679,7 @@ namespace ig
 		VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT,
 		EmitRaytracingAccelerationStructurePostbuildInfo = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
 		ClearUnorderedAccessView = VK_PIPELINE_STAGE_2_CLEAR_BIT,
+		Clear = VK_PIPELINE_STAGE_2_CLEAR_BIT,
 		VideoDecode = VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR,
 		//VideoProcess = ,
 		VideoEncode = VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR,
@@ -1709,13 +1720,18 @@ namespace ig
 		NoAccess = D3D12_BARRIER_ACCESS_NO_ACCESS,
 #endif
 #ifdef IGLO_VULKAN
-		Common = VK_ACCESS_2_NONE,
+		Common = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
 		VertexBuffer = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT,
 		ConstantBuffer = VK_ACCESS_2_UNIFORM_READ_BIT,
 		IndexBuffer = VK_ACCESS_2_INDEX_READ_BIT,
 		RenderTarget = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
 		UnorderedAccess = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-		DepthStencilWrite = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+
+		// Depth testing is read-modify-write, and loadOp=LOAD reads the attachment.
+		// Mirrors the RenderTarget mapping (READ|WRITE). D3D12's ACCESS_DEPTH_STENCIL_WRITE
+		// already means read-write depth, so this keeps the portable semantics aligned.
+		DepthStencilWrite = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+
 		DepthStencilRead = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
 		ShaderResource = VK_ACCESS_2_SHADER_READ_BIT,
 		StreamOutput = VK_ACCESS_2_TRANSFORM_FEEDBACK_WRITE_BIT_EXT,
@@ -1842,7 +1858,8 @@ namespace ig
 		ResolveSource,
 		ResolveDest,
 		ClearUnorderedAccess,
-		ClearInactiveRenderTarget, // For clearing render targets that aren't set as current render target.
+		ClearInactiveRenderTexture, // For clearing render textures that aren't active render targets.
+		ClearInactiveDepthBuffer, // For clearing depth buffers that aren't active render targets.
 	};
 	struct SimpleBarrierInfo
 	{
@@ -1852,6 +1869,14 @@ namespace ig
 		bool discard = false;
 	};
 	SimpleBarrierInfo GetSimpleBarrierInfo(SimpleBarrier simpleBarrier, CommandListType queueType);
+
+	struct TextureCopyLocation
+	{
+		uint32_t faceIndex = 0;
+		uint32_t mipIndex = 0;
+		uint32_t offsetX = 0;
+		uint32_t offsetY = 0;
+	};
 
 	class CommandList
 	{
@@ -1908,6 +1933,10 @@ namespace ig
 		void BeginRenderPassMultiTarget(const Texture* const* renderTextures, uint32_t numRenderTextures,
 			const Texture* depthBuffer = nullptr, bool optimizedClear = false);
 
+#ifdef IGLO_VULKAN
+		void BeginRenderPass_Vulkan(const VulkanRenderInfo& info);
+#endif
+
 		void EndRenderPass();
 
 		// SafePauseRenderPass() MUST be followed by a call to SafeResumeRenderPass() in the same function.
@@ -1917,18 +1946,18 @@ namespace ig
 		void SafePauseRenderPass();
 		void SafeResumeRenderPass();
 
-		// Clears a render texture
+		// Clears mip 0 (all faces) of a render texture. Other mip levels are unaffected.
 		void ClearColor(const Texture& renderTexture, Color color = Colors::Black, uint32_t numRects = 0, const IntRect* rects = nullptr);
-		// Clears a depth buffer
+		// Clears mip 0 (all faces) of a depth buffer. Other mip levels are unaffected.
 		void ClearDepth(const Texture& depthBuffer, float depth = 1.0f, byte stencil = 255, bool clearDepth = true, bool clearStencil = true,
 			uint32_t numRects = 0, const IntRect* rects = nullptr);
 
-		// On D3D12, the buffer must have a UAV.
+		// On D3D12, the buffer is required to have a UAV.
 		// On Vulkan, no descriptors are required.
 		void ClearUnorderedAccessBufferUInt32(const Buffer& buffer, const uint32_t value);
 
-		// Clears mip 0 across all array slices/faces. Other mip levels are unaffected.
-		// On D3D12, the texture must have a UAV.
+		// Clears mip 0 (all faces) of an unordered access texture. Other mip levels are unaffected.
+		// On D3D12, the texture is required to have a UAV.
 		// On Vulkan, no descriptors are required.
 		void ClearUnorderedAccessTextureFloat(const Texture& texture, const float values[4]);
 		void ClearUnorderedAccessTextureUInt32(const Texture& texture, const uint32_t values[4]);
@@ -1960,16 +1989,28 @@ namespace ig
 
 		void DispatchCompute(uint32_t threadGroupCountX, uint32_t threadGroupCountY, uint32_t threadGroupCountZ);
 
-		void CopyTexture(const Texture& source, const Texture& destination);
-		void CopyTextureSubresource(const Texture& source, uint32_t sourceFaceIndex, uint32_t sourceMipIndex,
-			const Texture& destination, uint32_t destFaceIndex, uint32_t destMipIndex);
-		void CopyBuffer(const Buffer& source, const Buffer& destination);
+		void CopyTexture(const Texture& src, const Texture& dest);
+		void CopyTextureSubresource(
+			const Texture& src, uint32_t srcFaceIndex, uint32_t srcMipIndex,
+			const Texture& dest, uint32_t destFaceIndex, uint32_t destMipIndex);
+		void CopyTextureRegion(
+			const Texture& src, TextureCopyLocation srcLocation,
+			const Texture& dest, TextureCopyLocation destLocation, Extent2D regionExtent);
 
-		void CopyTempBufferToTexture(const TempBuffer& source, const Texture& destination);
-		void CopyTempBufferToTextureSubresource(const TempBuffer& source, const Texture& destination, uint32_t destFaceIndex, uint32_t destMipIndex);
-		void CopyTempBufferToBuffer(const TempBuffer& source, const Buffer& destination);
+		void CopyBuffer(const Buffer& src, const Buffer& dest);
 
-		void ResolveTexture(const Texture& source, const Texture& destination);
+		void CopyTempBufferToTexture(const TempBuffer& src, const Texture& dest);
+		void CopyTempBufferToTextureSubresource(const TempBuffer& src, const Texture& dest, uint32_t destFaceIndex, uint32_t destMipIndex);
+		void CopyTempBufferToBuffer(const TempBuffer& src, const Buffer& dest);
+
+		void ResolveTexture(const Texture& src, const Texture& dest);
+
+		// Aborts on failure
+		Descriptor CreateTempConstant(const void* data, uint64_t numBytes) const;
+		// Aborts on failure
+		Descriptor CreateTempStructuredBuffer(const void* data, uint32_t elementStride, uint32_t numElements) const;
+		// Aborts on failure
+		Descriptor CreateTempRawBuffer(const void* data, uint64_t numBytes) const;
 
 		CommandListType GetCommandListType() const { return commandListType; }
 
@@ -1980,11 +2021,18 @@ namespace ig
 		VkCommandBuffer GetVulkanCommandBuffer() const { return impl.commandBuffer[frameIndex]; }
 #endif
 
+		bool IsRecording() const { return isRecording; }
+		bool IsPending() const { return isPending; }
+
+		void _internal_MarkAsNotPending() const { isPending = false; }
+
 	private:
 		const IGLOContext& context;
 		const CommandListType commandListType = CommandListType::Graphics;
 		const uint32_t maxFrames = 0;
 		uint32_t frameIndex = 0;
+		bool isRecording = false;
+		mutable bool isPending = false;
 
 		Impl_CommandList impl;
 
@@ -2001,13 +2049,23 @@ namespace ig
 		void Impl_SetPushConstants(const void* data, uint32_t sizeInBytes, uint32_t destOffsetInBytes);
 		void Impl_SetComputePushConstants(const void* data, uint32_t sizeInBytes, uint32_t destOffsetInBytes);
 		void Impl_SetVertexBuffers(const Buffer* const* vertexBuffers, uint32_t count, uint32_t startSlot);
-		void Impl_CopyTexture(const Texture& source, const Texture& destination);
-		void Impl_CopyTextureSubresource(const Texture& source, uint32_t sourceFaceIndex, uint32_t sourceMipIndex,
-			const Texture& destination, uint32_t destFaceIndex, uint32_t destMipIndex);
-		void Impl_CopyTextureToReadableTexture(const Texture& source, const Texture& destination);
+		void Impl_CopyTexture(const Texture& src, const Texture& dest);
+		void Impl_CopyTextureSubresource(
+			const Texture& src, uint32_t srcFaceIndex, uint32_t srcMipIndex,
+			const Texture& dest, uint32_t destFaceIndex, uint32_t destMipIndex);
+		void Impl_CopyTextureRegion(
+			const Texture& src, TextureCopyLocation srcLocation,
+			const Texture& dest, TextureCopyLocation destLocation, Extent2D regionExtent);
+		void Impl_CopyTextureToReadableTexture(const Texture& src, const Texture& dest);
+		void Impl_CopyTextureSubresourceToReadableTexture(const Texture& src, uint32_t srcFaceIndex, uint32_t srcMipIndex, const Texture& dest);
 
-		void CopyTextureToReadableTexture(const Texture& source, const Texture& destination);
+		void CopyTextureToReadableTexture(const Texture& src, const Texture& dest);
 		static void AssertPushConstants(const void* data, uint32_t sizeInBytes, uint32_t destOffsetInBytes);
+#ifdef IGLO_VULKAN
+		//NOTE: The returned VkRenderingInfo should be considered temporary because
+		//      it contains pointers that point to VulkanRenderInfo items.
+		static VkRenderingInfo ConstructTemporaryVkRenderingInfo(const VulkanRenderInfo&);
+#endif
 	};
 
 	struct TempBuffer
@@ -2230,7 +2288,7 @@ namespace ig
 	enum class EventType
 	{
 		None = 0,
-		Resize, // The backbuffer changed size.
+		Resize, // The backbuffer changed size. Emitted while the GPU is idle, so feel free to destroy resources instantly.
 		CloseRequest, // User either pressed Alt F4 or pressed the X button to close the window.
 		LostFocus,
 		GainedFocus,
@@ -2456,8 +2514,8 @@ namespace ig
 		// If this returns true, running a GetEvent() loop or MainLoop on the main thread will make the window unresponsive.
 		bool IsInsideModalLoopCallback() const { return insideModalLoopCallback; }
 
-		void SetOnDeviceRemovedCallback(CallbackOnDeviceRemoved callback) { callbackOnDeviceRemoved = callback; }
-		CallbackOnDeviceRemoved GetOnDeviceRemovedCallback() const { return callbackOnDeviceRemoved; }
+		void SetOnDeviceLostCallback(CallbackOnDeviceLost callback) { callbackOnDeviceLost = callback; }
+		CallbackOnDeviceLost GetOnDeviceLostCallback() const { return callbackOnDeviceLost; }
 
 		// Gets the mouse position relative to the topleft corner of the window.
 		IntPoint GetMousePosition() const { return mousePosition; }
@@ -2574,10 +2632,19 @@ namespace ig
 		// NOTE: Changing the backbuffer format requires recreating the swapchain, which is an expensive operation.
 		void SetBackBufferFormat(Format format);
 
-		// Sends a command to the GPU to present the backbuffer to the screen.
-		// This begins a new frame.
-		// The CPU will wait a bit here if the GPU is too far behind.
+		// Presents the backbuffer to the screen.
+		// You are expected to present once in Draw().
 		void Present();
+
+		// Begins a new frame. Must be called at some point after Present().
+		// Note: MainLoop calls this for you, so you don't have to.
+		void MoveToNextFrame();
+
+		// On Vulkan, you must not write to the backbuffer if the swapchain is invalid.
+		// It's a good idea to skip drawing entirely on invalid swapchain.
+		bool IsSwapChainValid() const { return swapChain.isValid; }
+
+		bool IsDeviceLost() const { return deviceLost; }
 
 		// Submits commands to the GPU
 		Receipt Submit(const CommandList& commandList);
@@ -2592,8 +2659,16 @@ namespace ig
 		// Null receipts are legal to pass to this function, they will be treated as completed.
 		void WaitForCompletion(Receipt receipt);
 
-		// Waits for the graphics device to finish executing all commands.
+		// Waits for the graphics device to finish executing all submitted commands.
+		// This is safe to call at any time, from any thread, including while another thread is recording commands.
+		// Will free all temporary resources if it can.
 		void WaitForIdleDevice();
+
+		// Same as WaitForIdleDevice(), except it aborts if temporary resources
+		// could not be freed because a command list was still pending.
+		// Use this when reclaiming the memory actually matters,
+		// such as when unloading a scene before loading a new one.
+		void WaitForIdleDeviceAndReclaim();
 
 		// Destroying a GPU resource while it's still in use by a previous frame
 		// results in undefined behavior and may cause device loss or driver crashes.
@@ -2606,13 +2681,6 @@ namespace ig
 #ifdef IGLO_VULKAN
 		void DelayedDestroyVulkanImageView(VkImageView) const;
 #endif
-
-		// Aborts on failure
-		Descriptor CreateTempConstant(const void* data, uint64_t numBytes) const;
-		// Aborts on failure
-		Descriptor CreateTempStructuredBuffer(const void* data, uint32_t elementStride, uint32_t numElements) const;
-		// Aborts on failure
-		Descriptor CreateTempRawBuffer(const void* data, uint64_t numBytes) const;
 
 		uint32_t GetMaxFramesInFlight() const { return maxFramesInFlight; }
 		uint32_t GetNumFramesInFlight() const { return numFramesInFlight; }
@@ -2633,13 +2701,14 @@ namespace ig
 		UploadHeap& GetUploadHeap() const { return *uploadHeap; }
 		CommandQueue& GetCommandQueue() const { return *commandQueue; }
 
-		// Gets the max allowed MSAA per texture format.
-		MSAA GetMaxMultiSampleCount(Format textureFormat) const;
+		// Gets the max supported MSAA for the given texture format.
+		MSAA GetMaxMSAA(Format textureFormat) const;
 
-		const Pipeline& GetMipmapGenerationPipeline() const { return *genMipsPipeline; }
+		const Pipeline& GetPipeline_GenerateMips_Pow2() const { return *pipeline_genMips_pow2; }
+		const Pipeline& GetPipeline_GenerateMips_NonPow2() const { return *pipeline_genMips_nonPow2; }
 
-		// The bilinear clamp sampler is needed for the mipmap generation pipeline.
-		Descriptor GetBilinearClampSamplerDescriptor() const { return bilinearClampSampler->GetDescriptor(); }
+		// Bilinear clamp sampler is needed for the mip gen shaders
+		Descriptor GetSampler_BilinearClamp() const { return sampler_bilinearClamp->GetDescriptor(); }
 
 		// All queried memory info (RAM/VRAM) are estimations and should only be used for debugging/warnings.
 		SystemMemoryInfo QuerySystemMemoryInfo();
@@ -2656,9 +2725,14 @@ namespace ig
 		VkSurfaceKHR GetVulkanSurface() const { return graphics.surface; }
 		VkSwapchainKHR GetVulkanSwapChain() const { return graphics.swapChain; }
 #endif
+		void _internal_IncrementNumPendingCommandLists() const;
+		void _internal_DecrementNumPendingCommandLists() const;
+		uint32_t _internal_GetNumPendingCommandLists() const;
 
 	private:
+
 		//------------------ Core ------------------//
+
 		bool isWindowInitialized = false;
 		bool isGraphicsDeviceInitialized = false;
 
@@ -2710,9 +2784,12 @@ namespace ig
 		//------------------ Graphics ------------------//
 
 		Impl_GraphicsContext graphics;
+		bool deviceLost = false;
 
 		struct SwapChainInfo
 		{
+			bool hasPresented = false;
+			bool isValid = false;
 			Extent2D extent;
 			Format format = Format::None;
 			PresentMode presentMode = PresentMode::Vsync;
@@ -2747,18 +2824,24 @@ namespace ig
 		uint32_t numFramesInFlight = 0; // Can change at runtime. Can't be higher than maxFramesInFlight.
 		uint32_t frameIndex = 0; // always capped by numFramesInFlight
 
-		std::unique_ptr<Pipeline> genMipsPipeline;
-		std::unique_ptr<Sampler> bilinearClampSampler; // For the mipmap generation compute shader
+		std::unique_ptr<Pipeline> pipeline_genMips_pow2;
+		std::unique_ptr<Pipeline> pipeline_genMips_nonPow2;
+		std::unique_ptr<Sampler> sampler_bilinearClamp; // For the mip gen shaders
 
 		mutable std::unique_ptr<DescriptorHeap> descriptorHeap;
 		mutable std::unique_ptr<UploadHeap> uploadHeap;
 		mutable std::unique_ptr<CommandQueue> commandQueue;
 		mutable std::vector<uint32_t> maxMSAAPerFormat; // A cached list of max MSAA values for all iglo formats.
 
-		CallbackOnDeviceRemoved callbackOnDeviceRemoved = nullptr;
+		CallbackOnDeviceLost callbackOnDeviceLost = nullptr;
 
-		void MoveToNextFrame();
-		void FreeAllTempResources();
+		mutable std::mutex pendingCommandListMutex;
+		mutable uint32_t numPendingCommandLists = 0;
+
+		// Frees all temp resources if no command lists are pending.
+		// Returns true if resources were freed.
+		// If 'mustSucceed' is true, aborts instead of returning false.
+		bool TryFreeAllTempResources(bool mustSucceed);
 
 #ifdef IGLO_D3D12
 		bool ResizeD3D12SwapChain(Extent2D extent);
@@ -2769,10 +2852,14 @@ namespace ig
 		DetailedResult CreateSwapChain(Extent2D extent, Format format, uint32_t numBackBuffers,
 			uint32_t numFramesInFlight, PresentMode presentMode);
 		void DestroySwapChainResources();
+		void PostPresent();
+		void AttemptRepairSwapChain();
 		uint32_t GetCurrentBackBufferIndex() const;
+		bool PollDeviceLost();
+		void NotifyDeviceLost();
 
-		uint32_t Impl_GetMaxMultiSampleCount(Format textureFormat) const;
-
+		void Impl_Present();
+		uint32_t Impl_GetMaxMSAA(Format textureFormat) const;
 		DetailedResult Impl_InitGraphicsDevice();
 		void Impl_DestroyGraphicsDevice();
 	};

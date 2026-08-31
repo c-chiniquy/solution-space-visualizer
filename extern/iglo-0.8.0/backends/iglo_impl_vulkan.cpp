@@ -859,7 +859,7 @@ namespace ig
 			shaderStage.pNext = &moduleInfo;
 			shaderStage.stage = stage;
 			shaderStage.module = VK_NULL_HANDLE; // Must be null when using pNext
-			shaderStage.pName = shader.entryPointName.c_str();
+			shaderStage.pName = shader.entryPointName;
 
 			numShaders++;
 		};
@@ -1067,7 +1067,7 @@ namespace ig
 		stageInfo.pNext = &shaderModule;
 		stageInfo.stage = VK_SHADER_STAGE_COMPUTE_BIT;
 		stageInfo.module = VK_NULL_HANDLE;  // Must be null when using pNext
-		stageInfo.pName = CS.entryPointName.c_str();
+		stageInfo.pName = CS.entryPointName;
 
 		VkPipelineLayout pipelineLayout = context.GetDescriptorHeap().GetVulkanBindlessPipelineLayout();
 
@@ -1174,12 +1174,10 @@ namespace ig
 			}
 		}
 
-		RecreateSwapChainSemaphores(maxFramesInFlight, numBackBuffers);
-
-		return DetailedResult::Success();
+		return RecreateSwapChainSemaphores(maxFramesInFlight, numBackBuffers);
 	}
 
-	void CommandQueue::RecreateSwapChainSemaphores(uint32_t numFramesInFlight, uint32_t numBackBuffers)
+	DetailedResult CommandQueue::RecreateSwapChainSemaphores(uint32_t numFramesInFlight, uint32_t numBackBuffers)
 	{
 		VkDevice device = context.GetVulkanDevice();
 
@@ -1188,21 +1186,34 @@ namespace ig
 		// Create binary semaphores
 		impl.acquireSemaphores.resize(numFramesInFlight, VK_NULL_HANDLE);
 		impl.presentReadySemaphores.resize(numBackBuffers, VK_NULL_HANDLE);
-		VkSemaphoreCreateInfo createInfo = {};
-		createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-		createInfo.flags = VK_SEMAPHORE_TYPE_BINARY;
+		VkSemaphoreCreateInfo createInfo =
+		{
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+		};
 		for (uint32_t i = 0; i < numFramesInFlight; i++)
 		{
-			vkCreateSemaphore(device, &createInfo, nullptr, &impl.acquireSemaphores[i]);
+			VkResult result = vkCreateSemaphore(device, &createInfo, nullptr, &impl.acquireSemaphores[i]);
+			if (result != VK_SUCCESS)
+			{
+				DestroySwapChainSemaphores();
+				return DetailedResult::Fail(VulkanErrorMsg("RecreateSwapChainSemaphores -> vkCreateSemaphore", result));
+			}
 		}
 		for (uint32_t i = 0; i < numBackBuffers; i++)
 		{
-			vkCreateSemaphore(device, &createInfo, nullptr, &impl.presentReadySemaphores[i]);
+			VkResult result = vkCreateSemaphore(device, &createInfo, nullptr, &impl.presentReadySemaphores[i]);
+			if (result != VK_SUCCESS)
+			{
+				DestroySwapChainSemaphores();
+				return DetailedResult::Fail(VulkanErrorMsg("RecreateSwapChainSemaphores -> vkCreateSemaphore", result));
+			}
 		}
 
 		impl.frameIndex = 0;
 		impl.numFrames = numFramesInFlight;
 		impl.currentBackBufferIndex = 0;
+
+		return DetailedResult::Success();
 	}
 
 	Receipt CommandQueue::Impl_SubmitCommands(const CommandList* const* commandLists, uint32_t numCommandLists, CommandListType cmdType)
@@ -1232,7 +1243,8 @@ namespace ig
 			submitInfo.signalSemaphoreCount = 1;
 			submitInfo.pSignalSemaphores = &impl.timelineSemaphores[t];
 
-			vkQueueSubmit(impl.queues[t], 1, &submitInfo, VK_NULL_HANDLE);
+			VkResult result = vkQueueSubmit(impl.queues[t], 1, &submitInfo, VK_NULL_HANDLE);
+			if (result == VK_ERROR_DEVICE_LOST) impl.deviceLossDetected = true;
 
 			return { signalValue, impl.timelineSemaphores[t] };
 		}
@@ -1257,7 +1269,8 @@ namespace ig
 		submitInfo.signalSemaphoreCount = 1;
 		submitInfo.pSignalSemaphores = &impl.timelineSemaphores[t];
 
-		vkQueueSubmit(impl.queues[t], 1, &submitInfo, VK_NULL_HANDLE);
+		VkResult result = vkQueueSubmit(impl.queues[t], 1, &submitInfo, VK_NULL_HANDLE);
+		if (result == VK_ERROR_DEVICE_LOST) impl.deviceLossDetected = true;
 
 		return { signalValue, impl.timelineSemaphores[t] };
 	}
@@ -1327,7 +1340,11 @@ namespace ig
 			submitInfo.signalSemaphoreCount = 1;
 			submitInfo.pSignalSemaphores = &impl.presentReadySemaphores[impl.currentBackBufferIndex];
 
-			vkQueueSubmit(impl.queues[cmdTypeInt], 1, &submitInfo, VK_NULL_HANDLE);
+			VkResult result = vkQueueSubmit(impl.queues[cmdTypeInt], 1, &submitInfo, VK_NULL_HANDLE);
+			if (result == VK_ERROR_DEVICE_LOST)
+			{
+				impl.deviceLossDetected = true;
+			}
 		}
 
 		VkPresentInfoKHR presentInfo = {};
@@ -1339,6 +1356,10 @@ namespace ig
 		presentInfo.pImageIndices = &impl.currentBackBufferIndex;
 
 		VkResult result = vkQueuePresentKHR(impl.presentQueue, &presentInfo);
+		if (result == VK_ERROR_DEVICE_LOST)
+		{
+			impl.deviceLossDetected = true;
+		}
 
 		return result;
 	}
@@ -1359,7 +1380,16 @@ namespace ig
 			SubmitBinaryWaitSignal(impl.acquireSemaphores[impl.frameIndex]);
 			impl.frameIndex = (impl.frameIndex + 1) % impl.numFrames;
 		}
+		if (result == VK_ERROR_DEVICE_LOST)
+		{
+			impl.deviceLossDetected = true;
+		}
 		return result;
+	}
+
+	bool CommandQueue::CheckDeviceLoss() const
+	{
+		return impl.deviceLossDetected;
 	}
 
 	Receipt CommandQueue::SubmitBinaryWaitSignal(VkSemaphore binarySemaphore)
@@ -1387,7 +1417,11 @@ namespace ig
 		submitInfo.pWaitSemaphores = &binarySemaphore;
 		submitInfo.pWaitDstStageMask = &flags;
 
-		vkQueueSubmit(impl.queues[cmdTypeInt], 1, &submitInfo, VK_NULL_HANDLE);
+		VkResult result = vkQueueSubmit(impl.queues[cmdTypeInt], 1, &submitInfo, VK_NULL_HANDLE);
+		if (result == VK_ERROR_DEVICE_LOST)
+		{
+			impl.deviceLossDetected = true;
+		}
 
 		return { signalValue, impl.timelineSemaphores[cmdTypeInt] };
 	}
@@ -1448,7 +1482,6 @@ namespace ig
 		impl.textureBarriers = {};
 		impl.bufferBarriers = {};
 
-		impl.currentRenderTextures = {};
 		impl.renderInfo = {};
 
 		return DetailedResult::Success();
@@ -1652,14 +1685,12 @@ namespace ig
 		if (numRenderTextures > 0) assert(renderTextures);
 		assert(numRenderTextures <= MAX_SIMULTANEOUS_RENDER_TARGETS && "too many render textures provided");
 
-		if (impl.activeRenderPass) Fatal("Can't begin new render pass while a previous render pass is active.");
-		if (impl.nestedPauseCounter > 0) Fatal("Can't begin new render pass while inside a pause/resume block.");
-		if (numRenderTextures == 0 && !depthBuffer) Fatal("Must specify at least one render target when beginning render pass.");
+		VulkanRenderInfo info = {};
 
-		impl.renderInfo.colorAttachments = {};
+		info.colorAttachmentCount = numRenderTextures;
 		for (uint32_t i = 0; i < numRenderTextures; i++)
 		{
-			VkRenderingAttachmentInfo& attachment = impl.renderInfo.colorAttachments[i];
+			VkRenderingAttachmentInfo& attachment = info.colorAttachments[i];
 			attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 			attachment.imageView = renderTextures[i]->GetVulkanImageView_UAV_RTV_DSV();
 			attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1674,13 +1705,11 @@ namespace ig
 		}
 
 		bool hasStencil = false;
-		impl.renderInfo.depthAttachment = {};
-		impl.renderInfo.stencilAttachment = {};
 		if (depthBuffer)
 		{
 			hasStencil = GetFormatInfo(depthBuffer->GetFormat()).hasStencilComponent;
 
-			impl.renderInfo.depthAttachment =
+			info.depthAttachment =
 			{
 				.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
 				.imageView = depthBuffer->GetVulkanImageView_UAV_RTV_DSV(),
@@ -1690,7 +1719,7 @@ namespace ig
 			};
 			if (hasStencil)
 			{
-				impl.renderInfo.stencilAttachment =
+				info.stencilAttachment =
 				{
 					 .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
 					 .imageView = depthBuffer->GetVulkanImageView_UAV_RTV_DSV(),
@@ -1703,46 +1732,67 @@ namespace ig
 			if (optimizedClear)
 			{
 				ClearValue clearValue = depthBuffer->GetOptimizedClearValue();
-				impl.renderInfo.depthAttachment.clearValue.depthStencil.depth = clearValue.depth;
-				if (hasStencil) impl.renderInfo.stencilAttachment.clearValue.depthStencil.stencil = clearValue.stencil;
+				info.depthAttachment.value().clearValue.depthStencil.depth = clearValue.depth;
+				if (hasStencil) info.stencilAttachment.value().clearValue.depthStencil.stencil = clearValue.stencil;
 			}
 
 		}
 
-		impl.renderInfo.renderingInfo = {};
-		impl.renderInfo.renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-		impl.renderInfo.renderingInfo.renderArea.offset = { 0, 0 };
-		impl.renderInfo.renderingInfo.renderArea.extent =
+		if (numRenderTextures > 0)
 		{
-			(numRenderTextures > 0) ? renderTextures[0]->GetWidth() : depthBuffer->GetWidth(),
-			(numRenderTextures > 0) ? renderTextures[0]->GetHeight() : depthBuffer->GetHeight()
-		};
-		impl.renderInfo.renderingInfo.layerCount = 1;
-		impl.renderInfo.renderingInfo.colorAttachmentCount = numRenderTextures;
-		impl.renderInfo.renderingInfo.pColorAttachments = impl.renderInfo.colorAttachments.data();
-		impl.renderInfo.renderingInfo.pDepthAttachment = depthBuffer ? &impl.renderInfo.depthAttachment : nullptr;
-		impl.renderInfo.renderingInfo.pStencilAttachment = (hasStencil) ? &impl.renderInfo.stencilAttachment : nullptr;
+			info.renderArea.extent = { renderTextures[0]->GetWidth(), renderTextures[0]->GetHeight() };
+		}
+		else if (depthBuffer)
+		{
+			info.renderArea.extent = { depthBuffer->GetWidth(),depthBuffer->GetHeight() };
+		}
+		info.layerCount = 1;
 
-		vkCmdBeginRendering(impl.currentCommandBuffer, &impl.renderInfo.renderingInfo);
+		BeginRenderPass_Vulkan(info);
+	}
 
-		// It's important we don't clear these render targets again when pausing and resuming render passes later.
-		for (uint32_t i = 0; i < numRenderTextures; i++)
+	void CommandList::BeginRenderPass_Vulkan(const VulkanRenderInfo& info)
+	{
+		assert(info.colorAttachmentCount <= MAX_SIMULTANEOUS_RENDER_TARGETS && "too many render textures provided");
+		if (impl.activeRenderPass) Fatal("Can't begin new render pass while a previous render pass is active.");
+		if (impl.nestedPauseCounter > 0) Fatal("Can't begin new render pass while inside a pause/resume block.");
+		if (info.colorAttachmentCount == 0 && !info.depthAttachment.has_value() && !info.stencilAttachment.has_value())
+		{
+			Fatal("Must specify at least one render target when beginning render pass.");
+		}
+
+		impl.renderInfo = info;
+
+		VkRenderingInfo tempInfo = ConstructTemporaryVkRenderingInfo(impl.renderInfo);
+		vkCmdBeginRendering(impl.currentCommandBuffer, &tempInfo);
+
+		// Don't clear the attachments again when pausing and resuming render passes later.
+		for (uint32_t i = 0; i < impl.renderInfo.colorAttachmentCount; i++)
 		{
 			impl.renderInfo.colorAttachments[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
 		}
-		if (depthBuffer) impl.renderInfo.depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-		if (hasStencil) impl.renderInfo.stencilAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-
-		// Remember which render targets are active
-		impl.numCurrentRenderTextures = numRenderTextures;
-		for (uint32_t i = 0; i < numRenderTextures; i++)
-		{
-			impl.currentRenderTextures[i] = renderTextures[i];
-		}
-		impl.currentDepthTexture = depthBuffer;
+		if (impl.renderInfo.depthAttachment.has_value()) impl.renderInfo.depthAttachment.value().loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		if (impl.renderInfo.stencilAttachment.has_value()) impl.renderInfo.stencilAttachment.value().loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
 
 		// Render pass has begun
 		impl.activeRenderPass = true;
+	}
+
+	VkRenderingInfo CommandList::ConstructTemporaryVkRenderingInfo(const VulkanRenderInfo& info)
+	{
+		VkRenderingInfo out =
+		{
+			.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+			.flags = info.flags,
+			.renderArea = info.renderArea,
+			.layerCount = info.layerCount,
+			.viewMask = info.viewMask,
+			.colorAttachmentCount = info.colorAttachmentCount,
+			.pColorAttachments = info.colorAttachments.data(),
+			.pDepthAttachment = info.depthAttachment.has_value() ? &info.depthAttachment.value() : nullptr,
+			.pStencilAttachment = info.stencilAttachment.has_value() ? &info.stencilAttachment.value() : nullptr,
+		};
+		return out;
 	}
 
 	void CommandList::Impl_ClearColor(const Texture& renderTexture, Color color, uint32_t numRects, const IntRect* rects)
@@ -1751,9 +1801,9 @@ namespace ig
 		std::optional<uint32_t> attachmentIndex;
 		if (impl.activeRenderPass)
 		{
-			for (uint32_t i = 0; i < impl.numCurrentRenderTextures; i++)
+			for (uint32_t i = 0; i < impl.renderInfo.colorAttachmentCount; i++)
 			{
-				if (impl.currentRenderTextures[i] == &renderTexture)
+				if (impl.renderInfo.colorAttachments[i].imageView == renderTexture.GetVulkanImageView_UAV_RTV_DSV())
 				{
 					attachmentIndex = i;
 					break;
@@ -1812,7 +1862,18 @@ namespace ig
 	void CommandList::Impl_ClearDepth(const Texture& depthBuffer, float depth, byte stencil, bool clearDepth, bool clearStencil,
 		uint32_t numRects, const IntRect* rects)
 	{
-		if (impl.activeRenderPass && (impl.currentDepthTexture == &depthBuffer))
+		bool isActiveDepthBuffer = false;
+		if (impl.activeRenderPass)
+		{
+			if (impl.renderInfo.depthAttachment.has_value())
+			{
+				if (impl.renderInfo.depthAttachment.value().imageView == depthBuffer.GetVulkanImageView_UAV_RTV_DSV())
+				{
+					isActiveDepthBuffer = true;
+				}
+			}
+		}
+		if (isActiveDepthBuffer)
 		{
 			VkClearAttachment clearAttachment = {};
 			clearAttachment.aspectMask = (clearDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (clearStencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
@@ -1841,9 +1902,13 @@ namespace ig
 		}
 		else
 		{
+			// Validation will complain if we attempt to clear a stencil that doesn't exist
+			const bool hasStencil = GetFormatInfo(depthBuffer.GetFormat()).hasStencilComponent;
+			const bool safeClearStencil = clearStencil && hasStencil;
+
 			VkClearDepthStencilValue clearValue = { depth, stencil };
 			VkImageSubresourceRange range = {};
-			range.aspectMask = (clearDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (clearStencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+			range.aspectMask = (clearDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (safeClearStencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
 			range.baseMipLevel = 0;
 			range.levelCount = 1;
 			range.baseArrayLayer = 0;
@@ -1991,29 +2056,29 @@ namespace ig
 		vkCmdDispatch(impl.currentCommandBuffer, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
 	}
 
-	void CommandList::Impl_CopyTexture(const Texture& source, const Texture& destination)
+	void CommandList::Impl_CopyTexture(const Texture& src, const Texture& dest)
 	{
 		// Copy all mip levels and faces
 		std::vector<VkImageCopy> regionList;
-		regionList.reserve(source.GetMipLevels());
-		for (uint32_t mip = 0; mip < source.GetMipLevels(); mip++)
+		regionList.reserve(src.GetMipLevels());
+		for (uint32_t mip = 0; mip < src.GetMipLevels(); mip++)
 		{
 			VkImageCopy region = {};
 
-			region.srcSubresource.aspectMask = GetFullImageAspect(source.GetFormat());
+			region.srcSubresource.aspectMask = GetFullImageAspect(src.GetFormat());
 			region.srcSubresource.mipLevel = mip;
 			region.srcSubresource.baseArrayLayer = 0;
-			region.srcSubresource.layerCount = source.GetNumFaces();
+			region.srcSubresource.layerCount = src.GetNumFaces();
 
-			region.dstSubresource.aspectMask = GetFullImageAspect(destination.GetFormat());
+			region.dstSubresource.aspectMask = GetFullImageAspect(dest.GetFormat());
 			region.dstSubresource.mipLevel = mip;
 			region.dstSubresource.baseArrayLayer = 0;
-			region.dstSubresource.layerCount = destination.GetNumFaces();
+			region.dstSubresource.layerCount = dest.GetNumFaces();
 
 			region.extent =
 			{
-				std::max(source.GetWidth() >> mip, 1u),
-				std::max(source.GetHeight() >> mip, 1u),
+				std::max(src.GetWidth() >> mip, 1u),
+				std::max(src.GetHeight() >> mip, 1u),
 				1u // Depth is always 1 for 2D textures
 			};
 
@@ -2021,64 +2086,95 @@ namespace ig
 		}
 
 		vkCmdCopyImage(impl.currentCommandBuffer,
-			source.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-			destination.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			src.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			dest.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 			(uint32_t)regionList.size(), regionList.data());
 	}
 
-	void CommandList::Impl_CopyTextureSubresource(const Texture& source, uint32_t sourceFaceIndex, uint32_t sourceMipIndex,
-		const Texture& destination, uint32_t destFaceIndex, uint32_t destMipIndex)
+	void CommandList::Impl_CopyTextureSubresource(
+		const Texture& src, uint32_t srcFaceIndex, uint32_t srcMipIndex,
+		const Texture& dest, uint32_t destFaceIndex, uint32_t destMipIndex)
 	{
 		VkImageCopy region = {};
-		region.srcSubresource.aspectMask = GetFullImageAspect(source.GetFormat());
-		region.srcSubresource.mipLevel = sourceMipIndex;
-		region.srcSubresource.baseArrayLayer = sourceFaceIndex;
+		region.srcSubresource.aspectMask = GetFullImageAspect(src.GetFormat());
+		region.srcSubresource.mipLevel = srcMipIndex;
+		region.srcSubresource.baseArrayLayer = srcFaceIndex;
 		region.srcSubresource.layerCount = 1;
 
-		region.dstSubresource.aspectMask = GetFullImageAspect(destination.GetFormat());
+		region.dstSubresource.aspectMask = GetFullImageAspect(dest.GetFormat());
 		region.dstSubresource.mipLevel = destMipIndex;
 		region.dstSubresource.baseArrayLayer = destFaceIndex;
 		region.dstSubresource.layerCount = 1;
 
 		region.extent =
 		{
-			std::max(source.GetWidth() >> sourceMipIndex, 1u),
-			std::max(source.GetHeight() >> sourceMipIndex, 1u),
+			std::max(src.GetWidth() >> srcMipIndex, 1u),
+			std::max(src.GetHeight() >> srcMipIndex, 1u),
 			1u  // Depth is always 1 for 2D textures
 		};
 
 		vkCmdCopyImage(impl.currentCommandBuffer,
-			source.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-			destination.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			src.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			dest.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 			1, &region);
 	}
 
-	void CommandList::Impl_CopyTextureToReadableTexture(const Texture& source, const Texture& destination)
+	void CommandList::Impl_CopyTextureRegion(
+		const Texture& src, TextureCopyLocation srcLocation,
+		const Texture& dest, TextureCopyLocation destLocation, Extent2D regionExtent)
 	{
-		const uint32_t numFaces = source.GetNumFaces();
-		const uint32_t numMips = source.GetMipLevels();
+		VkImageCopy region = {};
+		region.srcSubresource.aspectMask = GetFullImageAspect(src.GetFormat());
+		region.srcSubresource.mipLevel = srcLocation.mipIndex;
+		region.srcSubresource.baseArrayLayer = srcLocation.faceIndex;
+		region.srcSubresource.layerCount = 1;
+		region.srcOffset = { (int32_t)srcLocation.offsetX, (int32_t)srcLocation.offsetY, 0 };
+
+		region.dstSubresource.aspectMask = GetFullImageAspect(dest.GetFormat());
+		region.dstSubresource.mipLevel = destLocation.mipIndex;
+		region.dstSubresource.baseArrayLayer = destLocation.faceIndex;
+		region.dstSubresource.layerCount = 1;
+		region.dstOffset = { (int32_t)destLocation.offsetX, (int32_t)destLocation.offsetY, 0 };
+
+		region.extent =
+		{
+			regionExtent.width,
+			regionExtent.height,
+			1u // Depth is always 1 for 2D textures
+		};
+
+		vkCmdCopyImage(impl.currentCommandBuffer,
+			src.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			dest.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			1, &region);
+	}
+
+	void CommandList::Impl_CopyTextureToReadableTexture(const Texture& src, const Texture& dest)
+	{
+		const uint32_t numFaces = src.GetNumFaces();
+		const uint32_t numMips = src.GetMipLevels();
 		std::vector<VkImageCopy> regionList;
-		regionList.reserve(numFaces * numMips);
+		regionList.reserve((size_t)numFaces * numMips);
 
 		for (uint32_t face = 0; face < numFaces; face++)
 		{
 			for (uint32_t mip = 0; mip < numMips; mip++)
 			{
 				VkImageCopy region = {};
-				region.srcSubresource.aspectMask = GetFullImageAspect(source.GetFormat());
+				region.srcSubresource.aspectMask = GetFullImageAspect(src.GetFormat());
 				region.srcSubresource.mipLevel = mip;
 				region.srcSubresource.baseArrayLayer = face;
 				region.srcSubresource.layerCount = 1;
 
-				region.dstSubresource.aspectMask = GetFullImageAspect(destination.GetFormat());
+				region.dstSubresource.aspectMask = GetFullImageAspect(dest.GetFormat());
 				region.dstSubresource.mipLevel = mip;
 				region.dstSubresource.baseArrayLayer = face;
 				region.dstSubresource.layerCount = 1;
 
 				region.extent =
 				{
-					std::max(source.GetWidth() >> mip, 1u),
-					std::max(source.GetHeight() >> mip, 1u),
+					std::max(src.GetWidth() >> mip, 1u),
+					std::max(src.GetHeight() >> mip, 1u),
 					1u  // Depth is always 1 for 2D textures
 				};
 
@@ -2087,42 +2183,77 @@ namespace ig
 		}
 
 		vkCmdCopyImage(impl.currentCommandBuffer,
-			source.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-			destination.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			src.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			dest.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 			(uint32_t)regionList.size(), regionList.data());
 	}
 
-	void CommandList::CopyBuffer(const Buffer& source, const Buffer& destination)
+	void CommandList::Impl_CopyTextureSubresourceToReadableTexture(const Texture& src, uint32_t srcFaceIndex,
+		uint32_t srcMipIndex, const Texture& dest)
+	{
+		VkImageCopy region = {};
+		region.srcSubresource.aspectMask = GetFullImageAspect(src.GetFormat());
+		region.srcSubresource.mipLevel = srcMipIndex;
+		region.srcSubresource.baseArrayLayer = srcFaceIndex;
+		region.srcSubresource.layerCount = 1;
+
+		// Destination is single-subresource
+		region.dstSubresource.aspectMask = GetFullImageAspect(dest.GetFormat());
+		region.dstSubresource.mipLevel = 0;
+		region.dstSubresource.baseArrayLayer = 0;
+		region.dstSubresource.layerCount = 1;
+
+		region.extent =
+		{
+			std::max(src.GetWidth() >> srcMipIndex, 1u),
+			std::max(src.GetHeight() >> srcMipIndex, 1u),
+			1u  // Depth is always 1 for 2D textures
+		};
+
+		vkCmdCopyImage(impl.currentCommandBuffer,
+			src.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			dest.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			1, &region);
+	}
+
+	void CommandList::CopyBuffer(const Buffer& src, const Buffer& dest)
 	{
 		VkBufferCopy copyRegion = {};
 		copyRegion.srcOffset = 0;
 		copyRegion.dstOffset = 0;
-		copyRegion.size = source.GetSize();
+		copyRegion.size = src.GetSize();
 
-		vkCmdCopyBuffer(impl.currentCommandBuffer, source.GetVulkanBuffer(), destination.GetVulkanBuffer(), 1, &copyRegion);
+		vkCmdCopyBuffer(impl.currentCommandBuffer, src.GetVulkanBuffer(), dest.GetVulkanBuffer(), 1, &copyRegion);
 	}
 
-	void CommandList::CopyTempBufferToTexture(const TempBuffer& source, const Texture& destination)
+	void CommandList::CopyTempBufferToTexture(const TempBuffer& src, const Texture& dest)
 	{
 		std::vector<VkBufferImageCopy> regionList;
-		regionList.reserve(destination.GetNumFaces() * destination.GetMipLevels());
+		regionList.reserve((size_t)dest.GetNumFaces() * dest.GetMipLevels());
 
-		FormatInfo formatInfo = GetFormatInfo(destination.GetFormat());
-		bool blockCompressed = (formatInfo.blockSize > 0);
-		uint32_t texelBlockSize = blockCompressed ? 4 : 1;
+		const FormatInfo formatInfo = GetFormatInfo(dest.GetFormat());
+		const bool blockCompressed = (formatInfo.blockSize > 0);
+		const uint32_t texelBlockSize = blockCompressed ? 4 : 1;
+		const uint32_t bytesPerBlock = blockCompressed ? formatInfo.blockSize : formatInfo.bytesPerPixel;
+		const uint32_t textureRowPitch = context.GetGraphicsSpecs().bufferPlacementAlignments.textureRowPitch;
 
-		uint64_t vkBufferOffset = source.offset;
-		for (uint32_t face = 0; face < destination.GetNumFaces(); face++)
+		uint64_t vkBufferOffset = src.offset;
+		for (uint32_t face = 0; face < dest.GetNumFaces(); face++)
 		{
-			for (uint32_t mip = 0; mip < destination.GetMipLevels(); mip++)
+			for (uint32_t mip = 0; mip < dest.GetMipLevels(); mip++)
 			{
-				Extent2D mipExtent = Image::CalculateMipExtent(destination.GetExtent(), mip);
+				const Extent2D mipExtent = Image::CalculateMipExtent(dest.GetExtent(), mip);
+				const uint64_t basicRowPitch = Image::CalculateMipRowPitch(dest.GetExtent(), dest.GetFormat(), mip);
+				const uint64_t basicMipSize = Image::CalculateMipSize(dest.GetExtent(), dest.GetFormat(), mip);
+				const uint64_t alignedRowPitch = AlignUp(basicRowPitch, textureRowPitch);
+				const uint64_t numScanLines = basicMipSize / basicRowPitch;
+				assert(alignedRowPitch % bytesPerBlock == 0 && "aligned row pitch must be a whole number of texel blocks");
 
 				VkBufferImageCopy region = {};
 				region.bufferOffset = vkBufferOffset;
-				region.bufferRowLength = (uint32_t)AlignUp(mipExtent.width, texelBlockSize);
+				region.bufferRowLength = (uint32_t)((alignedRowPitch / bytesPerBlock) * texelBlockSize);
 				region.bufferImageHeight = (uint32_t)AlignUp(mipExtent.height, texelBlockSize);
-				region.imageSubresource.aspectMask = GetFullImageAspect(destination.GetFormat());
+				region.imageSubresource.aspectMask = GetFullImageAspect(dest.GetFormat());
 				region.imageSubresource.mipLevel = mip;
 				region.imageSubresource.baseArrayLayer = face;
 				region.imageSubresource.layerCount = 1;
@@ -2131,50 +2262,50 @@ namespace ig
 
 				regionList.push_back(region);
 
-				uint64_t basicRowPitch = Image::CalculateMipRowPitch(destination.GetExtent(), destination.GetFormat(), mip);
-				uint64_t basicMipSize = Image::CalculateMipSize(destination.GetExtent(), destination.GetFormat(), mip);
-				uint64_t alignedRowPitch = AlignUp(basicRowPitch, context.GetGraphicsSpecs().bufferPlacementAlignments.textureRowPitch);
-				uint64_t numScanLines = basicMipSize / basicRowPitch;
 				vkBufferOffset += (alignedRowPitch * numScanLines);
 			}
 		}
 
 		vkCmdCopyBufferToImage(impl.currentCommandBuffer,
-			source.impl.buffer, destination.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			src.impl.buffer, dest.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 			(uint32_t)regionList.size(), regionList.data());
 	}
 
-	void CommandList::CopyTempBufferToTextureSubresource(const TempBuffer& source, const Texture& destination, uint32_t destFaceIndex, uint32_t destMipIndex)
+	void CommandList::CopyTempBufferToTextureSubresource(const TempBuffer& src, const Texture& dest, uint32_t destFaceIndex, uint32_t destMipIndex)
 	{
-		Extent2D mipExtent = Image::CalculateMipExtent(destination.GetExtent(), destMipIndex);
-		FormatInfo formatInfo = GetFormatInfo(destination.GetFormat());
-		bool blockCompressed = (formatInfo.blockSize > 0);
-		uint32_t texelBlockSize = blockCompressed ? 4 : 1;
+		const Extent2D mipExtent = Image::CalculateMipExtent(dest.GetExtent(), destMipIndex);
+		const FormatInfo formatInfo = GetFormatInfo(dest.GetFormat());
+		const bool blockCompressed = (formatInfo.blockSize > 0);
+		const uint32_t texelBlockSize = blockCompressed ? 4 : 1;
+		const uint32_t bytesPerBlock = blockCompressed ? formatInfo.blockSize : formatInfo.bytesPerPixel;
+		const uint32_t textureRowPitch = context.GetGraphicsSpecs().bufferPlacementAlignments.textureRowPitch;
+		const uint64_t basicRowPitch = Image::CalculateMipRowPitch(dest.GetExtent(), dest.GetFormat(), destMipIndex);
+		const uint64_t alignedRowPitch = AlignUp(basicRowPitch, textureRowPitch);
+		assert(alignedRowPitch % bytesPerBlock == 0 && "aligned row pitch must be a whole number of texel blocks");
 
 		VkBufferImageCopy region = {};
-		region.bufferOffset = source.offset;
-		region.bufferRowLength = (uint32_t)AlignUp(mipExtent.width, texelBlockSize);
+		region.bufferOffset = src.offset;
+		region.bufferRowLength = (uint32_t)((alignedRowPitch / bytesPerBlock) * texelBlockSize);
 		region.bufferImageHeight = (uint32_t)AlignUp(mipExtent.height, texelBlockSize);
-		region.imageSubresource.aspectMask = GetFullImageAspect(destination.GetFormat());
+		region.imageSubresource.aspectMask = GetFullImageAspect(dest.GetFormat());
 		region.imageSubresource.mipLevel = destMipIndex;
 		region.imageSubresource.baseArrayLayer = destFaceIndex;
 		region.imageSubresource.layerCount = 1;
 		region.imageOffset = { 0, 0, 0 };
 		region.imageExtent = { mipExtent.width, mipExtent.height, 1 };
 
-		vkCmdCopyBufferToImage(impl.currentCommandBuffer, source.impl.buffer, destination.GetVulkanImage(),
-			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+		vkCmdCopyBufferToImage(impl.currentCommandBuffer, src.impl.buffer, dest.GetVulkanImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 	}
 
-	void CommandList::CopyTempBufferToBuffer(const TempBuffer& source, const Buffer& destination)
+	void CommandList::CopyTempBufferToBuffer(const TempBuffer& src, const Buffer& dest)
 	{
 		VkBufferCopy copyRegion =
 		{
-			.srcOffset = source.offset,
+			.srcOffset = src.offset,
 			.dstOffset = 0,
-			.size = destination.GetSize(),
+			.size = dest.GetSize(),
 		};
-		vkCmdCopyBuffer(impl.currentCommandBuffer, source.impl.buffer, destination.GetVulkanBuffer(), 1, &copyRegion);
+		vkCmdCopyBuffer(impl.currentCommandBuffer, src.impl.buffer, dest.GetVulkanBuffer(), 1, &copyRegion);
 	}
 
 	void CommandList::EndRenderPass()
@@ -2191,8 +2322,6 @@ namespace ig
 		vkCmdEndRendering(impl.currentCommandBuffer);
 
 		impl.activeRenderPass = false;
-		impl.numCurrentRenderTextures = 0;
-		impl.currentDepthTexture = nullptr;
 	}
 
 	void CommandList::SafePauseRenderPass()
@@ -2211,7 +2340,8 @@ namespace ig
 
 		if (impl.nestedPauseCounter == 0 && impl.activeRenderPass)
 		{
-			vkCmdBeginRendering(impl.currentCommandBuffer, &impl.renderInfo.renderingInfo);
+			VkRenderingInfo tempInfo = ConstructTemporaryVkRenderingInfo(impl.renderInfo);
+			vkCmdBeginRendering(impl.currentCommandBuffer, &tempInfo);
 		}
 	}
 
@@ -2384,6 +2514,14 @@ namespace ig
 
 	DetailedResult Texture::Impl_Create()
 	{
+		if (desc.usage == TextureUsage::Readable)
+		{
+			if (desc.numFaces > 1 || desc.mipLevels > 1)
+			{
+				return DetailedResult::Fail("On Vulkan, Readable textures must have 1 face and 1 mip.");
+			}
+		}
+
 		VkDevice device = context.GetVulkanDevice();
 		VkPhysicalDevice physicalDevice = context.GetVulkanPhysicalDevice();
 		DescriptorHeap& heap = context.GetDescriptorHeap();
@@ -2654,6 +2792,42 @@ namespace ig
 			return implPerFrame[context.GetFrameIndex()].memory;
 		}
 		return impl.memory;
+	}
+
+	void Texture::Impl_ReadPixels(Image& destImage, uint32_t frameIndex)
+	{
+		assert(implPerFrame[frameIndex].mapped);
+
+		byte* srcPtr = (byte*)implPerFrame[frameIndex].mapped;
+		byte* destPtr = (byte*)destImage.GetPixels();
+
+		VkDevice device = context.GetVulkanDevice();
+		VkImage image = implPerFrame[frameIndex].image;
+
+		for (uint32_t faceIndex = 0; faceIndex < desc.numFaces; faceIndex++)
+		{
+			for (uint32_t mipIndex = 0; mipIndex < desc.mipLevels; mipIndex++)
+			{
+				VkImageSubresource subresource = {};
+				subresource.aspectMask = GetFullImageAspect(desc.format);
+				subresource.mipLevel = mipIndex;
+				subresource.arrayLayer = faceIndex;
+
+				VkSubresourceLayout layout = {};
+				vkGetImageSubresourceLayout(device, image, &subresource, &layout);
+
+				byte* srcRow = srcPtr + layout.offset;
+				size_t destRowPitch = destImage.GetMipRowPitch(mipIndex);
+
+				for (uint64_t destProgress = 0; destProgress < destImage.GetMipSize(mipIndex); destProgress += destRowPitch)
+				{
+					memcpy(destPtr, srcRow, destRowPitch);
+					srcRow += layout.rowPitch;
+					destPtr += destRowPitch;
+					assert(destProgress + destRowPitch <= destImage.GetMipSize(mipIndex));
+				}
+			}
+		}
 	}
 
 	void Buffer::Impl_Destroy()
@@ -2988,7 +3162,7 @@ namespace ig
 		return out;
 	}
 
-	uint32_t IGLOContext::Impl_GetMaxMultiSampleCount(Format textureFormat) const
+	uint32_t IGLOContext::Impl_GetMaxMSAA(Format textureFormat) const
 	{
 		VkPhysicalDevice physicalDevice = GetVulkanPhysicalDevice();
 		VkFormat vkFormat = ToVulkanFormat(textureFormat);
@@ -2997,6 +3171,9 @@ namespace ig
 		VkImageUsageFlags usage = formatInfo.isDepthFormat
 			? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
 			: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+		usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+		usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
 		VkImageFormatProperties formatProps = {};
 		VkResult result = vkGetPhysicalDeviceImageFormatProperties(physicalDevice, vkFormat,
@@ -3005,14 +3182,21 @@ namespace ig
 		uint32_t maxMSAA = 1;
 		if (result == VK_SUCCESS)
 		{
-			VkSampleCountFlags counts = formatProps.sampleCounts;
+			VkPhysicalDeviceProperties deviceProps = {};
+			vkGetPhysicalDeviceProperties(physicalDevice, &deviceProps);
+			const VkSampleCountFlags frameBufferLimit = formatInfo.isDepthFormat
+				? deviceProps.limits.framebufferDepthSampleCounts
+				: deviceProps.limits.framebufferColorSampleCounts;
+
+			// We need support from both the format sample count and the framebuffer sample count.
+			const VkSampleCountFlags counts = formatProps.sampleCounts & frameBufferLimit;
 
 			if (counts & VK_SAMPLE_COUNT_2_BIT) maxMSAA = 2;
 			if (counts & VK_SAMPLE_COUNT_4_BIT) maxMSAA = 4;
 			if (counts & VK_SAMPLE_COUNT_8_BIT) maxMSAA = 8;
 			if (counts & VK_SAMPLE_COUNT_16_BIT) maxMSAA = 16;
-			if (counts & VK_SAMPLE_COUNT_32_BIT) maxMSAA = 16; // Capped to x16
-			if (counts & VK_SAMPLE_COUNT_64_BIT) maxMSAA = 16; // Capped to x16
+			if (counts & VK_SAMPLE_COUNT_32_BIT) maxMSAA = 16; // iglo caps at x16
+			if (counts & VK_SAMPLE_COUNT_64_BIT) maxMSAA = 16; // iglo caps at x16
 		}
 
 		return maxMSAA;
@@ -3036,6 +3220,39 @@ namespace ig
 		}
 	}
 
+	void IGLOContext::Impl_Present()
+	{
+		VkResult result = commandQueue->Present(graphics.swapChain);
+		HandleVulkanSwapChainResult(result, "presentation");
+	}
+
+	void IGLOContext::PostPresent()
+	{
+		VkResult result = commandQueue->AcquireNextVulkanSwapChainImage(graphics.device, graphics.swapChain, UINT64_MAX);
+		HandleVulkanSwapChainResult(result, "image acquisition");
+	}
+
+	void IGLOContext::AttemptRepairSwapChain()
+	{
+		WaitForIdleDevice();
+
+		// To prevent error messages from being spammed when user resizes window to {0,0},
+		// we wait with replacing the swapchain until window size is valid.
+		VkSurfaceCapabilitiesKHR caps = {};
+		vkGetPhysicalDeviceSurfaceCapabilitiesKHR(graphics.physicalDevice, graphics.surface, &caps);
+		if (caps.maxImageExtent.width > 0 && caps.maxImageExtent.height > 0)
+		{
+			DetailedResult dr = CreateSwapChain(swapChain.extent, swapChain.format, swapChain.numBackBuffers,
+				numFramesInFlight, swapChain.presentMode);
+			if (!dr)
+			{
+				Log(LogType::Error, "Failed to replace swapchain. Reason: " + dr.errorMessage);
+			}
+		}
+
+		WaitForIdleDevice();
+	}
+
 	void IGLOContext::DestroySwapChainResources()
 	{
 		// Wrapped textures don't destroy their resources, so we must do it manually.
@@ -3050,6 +3267,7 @@ namespace ig
 			VkImageView imageView_RTV = surface->GetVulkanImageView_UAV_RTV_DSV();
 			if (imageView_RTV) vkDestroyImageView(graphics.device, imageView_RTV, nullptr);
 		}
+
 		swapChain = SwapChainInfo();
 	}
 
@@ -3058,11 +3276,12 @@ namespace ig
 	{
 		vkDeviceWaitIdle(graphics.device);
 
-		graphics.validSwapChain = false;
+		swapChain.isValid = false;
+		swapChain.hasPresented = false;
 
 		// Handle resize
 		Extent2D cappedExtent = extent;
-		VkSurfaceCapabilitiesKHR caps;
+		VkSurfaceCapabilitiesKHR caps = {};
 		VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(graphics.physicalDevice, graphics.surface, &caps);
 		if (result != VK_SUCCESS)
 		{
@@ -3088,6 +3307,8 @@ namespace ig
 			resizeEvent.resize.height = cappedExtent.height;
 			eventQueue.push(resizeEvent);
 		}
+		uint32_t cappedNumBackBuffers = std::max(numBackBuffers, caps.minImageCount);
+		if (caps.maxImageCount > 0) cappedNumBackBuffers = std::min(cappedNumBackBuffers, caps.maxImageCount);
 
 		FormatInfo formatInfo = GetFormatInfo(format);
 
@@ -3097,7 +3318,7 @@ namespace ig
 		VkSwapchainCreateInfoKHR createInfo = {};
 		createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
 		createInfo.surface = graphics.surface;
-		createInfo.minImageCount = numBackBuffers;
+		createInfo.minImageCount = cappedNumBackBuffers;
 		createInfo.imageFormat = ToVulkanFormat(format);
 		createInfo.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 		createInfo.imageExtent = { cappedExtent.width, cappedExtent.height };
@@ -3112,9 +3333,11 @@ namespace ig
 		createInfo.oldSwapchain = graphics.swapChain; // Important
 		createInfo.presentMode = ToVulkanPresentMode(presentMode);
 
+		VkFormat formats[2] = {};
 		if (formatInfo.sRGB_opposite != Format::None)
 		{
-			VkFormat formats[2] = { createInfo.imageFormat, ToVulkanFormat(formatInfo.sRGB_opposite) };
+			formats[0] = createInfo.imageFormat;
+			formats[1] = ToVulkanFormat(formatInfo.sRGB_opposite);
 			formatListInfo.viewFormatCount = 2;
 			formatListInfo.pViewFormats = formats;
 
@@ -3138,14 +3361,25 @@ namespace ig
 
 		// Retrieve swapchain images
 		uint32_t imageCount = 0;
-		vkGetSwapchainImagesKHR(graphics.device, graphics.swapChain, &imageCount, nullptr);
-		if (imageCount < numBackBuffers) Fatal("vkGetSwapchainImagesKHR returned smaller image count than num backbuffers.");
+		result = vkGetSwapchainImagesKHR(graphics.device, graphics.swapChain, &imageCount, nullptr);
+		if (result != VK_SUCCESS)
+		{
+			return DetailedResult::Fail(VulkanErrorMsg("vkGetSwapchainImagesKHR", result));
+		}
+		if (imageCount < numFramesInFlight)
+		{
+			Fatal(ToString("Swapchain provided ", imageCount, " backbuffers, which is fewer than the ", numFramesInFlight, " frames in flight."));
+		}
 		if (imageCount != numBackBuffers)
 		{
 			Log(LogType::Warning, ToString("Using ", imageCount, " backbuffers instead of the requested ", numBackBuffers, "."));
 		}
 
-		commandQueue->RecreateSwapChainSemaphores(numFramesInFlight, imageCount);
+		DetailedResult recreateSemaphoresResult = commandQueue->RecreateSwapChainSemaphores(numFramesInFlight, imageCount);
+		if (!recreateSemaphoresResult)
+		{
+			return recreateSemaphoresResult;
+		}
 
 		swapChain.extent = cappedExtent;
 		swapChain.format = format;
@@ -3180,6 +3414,7 @@ namespace ig
 			impl.memory = VK_NULL_HANDLE;
 			impl.view_uav_rtv_dsv = Texture::CreateImageView(graphics.device, swapchainImages[i],
 				VK_IMAGE_ASPECT_COLOR_BIT, format, false, desc.numFaces, 0, desc.mipLevels);
+			if (impl.view_uav_rtv_dsv == VK_NULL_HANDLE) Fatal("Failed creating vulkan image view for backbuffer.");
 
 			swapChain.wrapped.push_back(std::move(Texture::CreateWrapped(*this, desc, impl)));
 
@@ -3188,6 +3423,7 @@ namespace ig
 			{
 				impl.view_uav_rtv_dsv = Texture::CreateImageView(graphics.device, swapchainImages[i],
 					VK_IMAGE_ASPECT_COLOR_BIT, formatInfo.sRGB_opposite, false, desc.numFaces, 0, desc.mipLevels);
+				if (impl.view_uav_rtv_dsv == VK_NULL_HANDLE) Fatal("Failed creating vulkan image view for backbuffer.");
 
 				swapChain.wrapped_sRGB_opposite.push_back(std::move(Texture::CreateWrapped(*this, desc, impl)));
 			}
@@ -3196,14 +3432,14 @@ namespace ig
 		// Acquire next image
 		result = commandQueue->AcquireNextVulkanSwapChainImage(graphics.device, graphics.swapChain, UINT64_MAX);
 
-		graphics.validSwapChain = false;
+		swapChain.isValid = false;
 		if (result == VK_SUCCESS)
 		{
-			graphics.validSwapChain = true;
+			swapChain.isValid = true;
 		}
 		else if (result == VK_SUBOPTIMAL_KHR)
 		{
-			graphics.validSwapChain = true;
+			swapChain.isValid = true;
 			Log(LogType::Info, "Acquired suboptimal image at swapchain creation.");
 		}
 		else if (result == VK_ERROR_OUT_OF_DATE_KHR)
@@ -3220,29 +3456,32 @@ namespace ig
 
 	void IGLOContext::HandleVulkanSwapChainResult(VkResult result, const std::string& scenario)
 	{
+		swapChain.isValid = false;
+
 		switch (result)
 		{
 		case VK_SUCCESS:
-			graphics.validSwapChain = true;
+			swapChain.isValid = true;
 			break;
 
 		case VK_SUBOPTIMAL_KHR:
 		case VK_ERROR_OUT_OF_DATE_KHR:
 		case VK_NOT_READY:
-			graphics.validSwapChain = false;
 			break;
 
 		case VK_ERROR_DEVICE_LOST:
-			graphics.validSwapChain = false;
-			Log(LogType::Error, "Device removal detected at " + scenario + "!");
-			if (callbackOnDeviceRemoved) callbackOnDeviceRemoved("The device was lost.");
+			NotifyDeviceLost();
 			break;
 
 		default:
-			graphics.validSwapChain = false;
 			Log(LogType::Error, scenario + " failed (" + vk::to_string((vk::Result)result) + ").");
 			break;
 		}
+	}
+
+	bool IGLOContext::PollDeviceLost()
+	{
+		return commandQueue->CheckDeviceLoss();
 	}
 
 	DetailedResult IGLOContext::Impl_InitGraphicsDevice()
@@ -3341,19 +3580,34 @@ namespace ig
 		}
 
 #ifndef NDEBUG
+		// Synchronization validation
+		VkValidationFeatureEnableEXT validationEnables[] =
+		{
+			VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT,
+		};
+		VkValidationFeaturesEXT validationFeatures =
+		{
+			.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT,
+			.enabledValidationFeatureCount = 1,
+			.pEnabledValidationFeatures = validationEnables,
+		};
+
 		// Debug messenger
-		VkDebugUtilsMessengerCreateInfoEXT debugInfo = {};
-		debugInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
-		debugInfo.messageSeverity =
-			VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT |
-			VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
-			VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-		debugInfo.messageType =
-			VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
-			VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-			VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
-		debugInfo.pfnUserCallback = VulkanDebugCallback;
-		debugInfo.pUserData = nullptr;
+		VkDebugUtilsMessengerCreateInfoEXT debugInfo =
+		{
+			.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+			.pNext = &validationFeatures,
+			.messageSeverity =
+				VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT |
+				VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+				VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+			.messageType =
+				VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+				VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+				VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+			.pfnUserCallback = VulkanDebugCallback,
+			.pUserData = nullptr,
+		};
 
 		// Validation layer
 		{
@@ -3375,7 +3629,7 @@ namespace ig
 			{
 				instanceInfo.enabledLayerCount = 1;
 				instanceInfo.ppEnabledLayerNames = &validationLayerName;
-				instanceInfo.pNext = &debugInfo; // Link debug messenger to instance creation
+				instanceInfo.pNext = &debugInfo;
 			}
 			else
 			{
@@ -3425,7 +3679,7 @@ namespace ig
 			{
 				return DetailedResult::Fail(VulkanErrorMsg("vkCreateXlibSurfaceKHR", result));
 			}
-		}
+	}
 #endif
 
 		// Find most suitable physical device
@@ -3671,7 +3925,7 @@ namespace ig
 		}
 
 		return DetailedResult::Success();
-	}
+}
 
 	void IGLOContext::Impl_DestroyGraphicsDevice()
 	{

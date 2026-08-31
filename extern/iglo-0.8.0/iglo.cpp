@@ -1,6 +1,7 @@
 ﻿
 #include "iglo.h"
-#include "shaders/CS_GenerateMipmaps.h"
+#include "shaders/CS_GenerateMips_Pow2.h"
+#include "shaders/CS_GenerateMips_NonPow2.h"
 
 #define STBI_WINDOWS_UTF8
 #define STB_IMAGE_IMPLEMENTATION
@@ -18,118 +19,166 @@ namespace ig
 {
 	const BlendDesc BlendDesc::BlendDisabled =
 	{
-		false, // enabled
-		BlendData::SourceAlpha, BlendData::InverseSourceAlpha, BlendOperation::Add,
-		BlendData::One, BlendData::InverseSourceAlpha, BlendOperation::Add,
-		(byte)ColorWriteMask::All
+		.enabled = false,
+		.srcBlend = BlendData::SourceAlpha,
+		.destBlend = BlendData::InverseSourceAlpha,
+		.blendOp = BlendOperation::Add,
+		.srcBlendAlpha = BlendData::One,
+		.destBlendAlpha = BlendData::InverseSourceAlpha,
+		.blendOpAlpha = BlendOperation::Add,
+		.colorWriteMask = (byte)ColorWriteMask::All,
 	};
 	const BlendDesc BlendDesc::StraightAlpha =
 	{
-		true, // enabled
-		BlendData::SourceAlpha, BlendData::InverseSourceAlpha, BlendOperation::Add,
-		// Dest alpha is affected by src alpha, which is useful for when drawing to transparent rendertargets.
-		BlendData::One, BlendData::InverseSourceAlpha, BlendOperation::Add,
-		(byte)ColorWriteMask::All
+		.enabled = true,
+		.srcBlend = BlendData::SourceAlpha,
+		.destBlend = BlendData::InverseSourceAlpha,
+		.blendOp = BlendOperation::Add,
+		// Dest alpha is affected by src alpha, which is useful when drawing to transparent render targets.
+		.srcBlendAlpha = BlendData::One,
+		.destBlendAlpha = BlendData::InverseSourceAlpha,
+		.blendOpAlpha = BlendOperation::Add,
+		.colorWriteMask = (byte)ColorWriteMask::All,
 	};
 	const BlendDesc BlendDesc::PremultipliedAlpha =
 	{
-		true, // enabled
-		BlendData::One, BlendData::InverseSourceAlpha, BlendOperation::Add,
-		BlendData::One, BlendData::InverseSourceAlpha, BlendOperation::Add,
-		(byte)ColorWriteMask::All
+		.enabled = true,
+		.srcBlend = BlendData::One,
+		.destBlend = BlendData::InverseSourceAlpha,
+		.blendOp = BlendOperation::Add,
+		.srcBlendAlpha = BlendData::One,
+		.destBlendAlpha = BlendData::InverseSourceAlpha,
+		.blendOpAlpha = BlendOperation::Add,
+		.colorWriteMask = (byte)ColorWriteMask::All,
 	};
 
 	const DepthDesc DepthDesc::DepthDisabled =
 	{
-		false, // enableDepth
-		DepthWriteMask::All, // depthWriteMask
-		ComparisonFunc::Less, // depthFunc
-		false, // enableStencil
-		0xff, // stencilReadMask
-		0xff, // stencilWriteMask
-		StencilOp::Keep,
-		StencilOp::Increase,
-		StencilOp::Keep,
-		ComparisonFunc::Always,
-		StencilOp::Keep,
-		StencilOp::Decrease,
-		StencilOp::Keep,
-		ComparisonFunc::Always
+		.enableDepth = false,
+		.depthWriteMask = DepthWriteMask::All,
+		.depthFunc = ComparisonFunc::Less,
+		.enableStencil = false,
+		.stencilReadMask = 0xff,
+		.stencilWriteMask = 0xff,
+		.frontFaceStencilFailOp = StencilOp::Keep,
+		.frontFaceStencilDepthFailOp = StencilOp::Increase,
+		.frontFaceStencilPassOp = StencilOp::Keep,
+		.frontFaceStencilFunc = ComparisonFunc::Always,
+		.backFaceStencilFailOp = StencilOp::Keep,
+		.backFaceStencilDepthFailOp = StencilOp::Decrease,
+		.backFaceStencilPassOp = StencilOp::Keep,
+		.backFaceStencilFunc = ComparisonFunc::Always,
 	};
 	const DepthDesc DepthDesc::DepthEnabled =
 	{
-		true, // enableDepth
-		DepthWriteMask::All, // depthWriteMask
-		ComparisonFunc::Less, // depthFunc
-		false, // enableStencil
-		0xff, // stencilReadMask
-		0xff, // stencilWriteMask
-		StencilOp::Keep,
-		StencilOp::Increase,
-		StencilOp::Keep,
-		ComparisonFunc::Always,
-		StencilOp::Keep,
-		StencilOp::Decrease,
-		StencilOp::Keep,
-		ComparisonFunc::Always
+		.enableDepth = true,
+		.depthWriteMask = DepthWriteMask::All,
+		.depthFunc = ComparisonFunc::Less,
+		.enableStencil = false,
+		.stencilReadMask = 0xff,
+		.stencilWriteMask = 0xff,
+		.frontFaceStencilFailOp = StencilOp::Keep,
+		.frontFaceStencilDepthFailOp = StencilOp::Increase,
+		.frontFaceStencilPassOp = StencilOp::Keep,
+		.frontFaceStencilFunc = ComparisonFunc::Always,
+		.backFaceStencilFailOp = StencilOp::Keep,
+		.backFaceStencilDepthFailOp = StencilOp::Decrease,
+		.backFaceStencilPassOp = StencilOp::Keep,
+		.backFaceStencilFunc = ComparisonFunc::Always,
 	};
 	const DepthDesc DepthDesc::DepthAndStencilEnabled =
 	{
-		true, // enableDepth
-		DepthWriteMask::All, // depthWriteMask
-		ComparisonFunc::Less, // depthFunc
-		true, // enableStencil
-		0xff, // stencilReadMask
-		0xff, // stencilWriteMask
-		StencilOp::Keep,
-		StencilOp::Increase,
-		StencilOp::Keep,
-		ComparisonFunc::Always,
-		StencilOp::Keep,
-		StencilOp::Decrease,
-		StencilOp::Keep,
-		ComparisonFunc::Always
+		.enableDepth = true,
+		.depthWriteMask = DepthWriteMask::All,
+		.depthFunc = ComparisonFunc::Less,
+		.enableStencil = true,
+		.stencilReadMask = 0xff,
+		.stencilWriteMask = 0xff,
+		.frontFaceStencilFailOp = StencilOp::Keep,
+		.frontFaceStencilDepthFailOp = StencilOp::Increase,
+		.frontFaceStencilPassOp = StencilOp::Keep,
+		.frontFaceStencilFunc = ComparisonFunc::Always,
+		.backFaceStencilFailOp = StencilOp::Keep,
+		.backFaceStencilDepthFailOp = StencilOp::Decrease,
+		.backFaceStencilPassOp = StencilOp::Keep,
+		.backFaceStencilFunc = ComparisonFunc::Always,
 	};
 
 	const RasterizerDesc RasterizerDesc::NoCull =
 	{
-		false, Cull::Disabled, FrontFace::CW, 0, 0.0f, 0.0f, true, LineRasterizationMode::Smooth, 0, false
+		.enableWireframe = false,
+		.cull = Cull::Disabled,
+		.frontFace = FrontFace::CW,
+		.depthBias = 0,
+		.depthBiasClamp = 0.0f,
+		.slopeScaledDepthBias = 0.0f,
+		.enableDepthClip = true,
+		.lineRasterizationMode = LineRasterizationMode::Smooth,
+		.forcedSampleCount = 0,
+		.enableConservativeRaster = false,
 	};
 	const RasterizerDesc RasterizerDesc::BackCull =
 	{
-		false, Cull::Back, FrontFace::CW, 0, 0.0f, 0.0f, true, LineRasterizationMode::Smooth, 0, false
+		.enableWireframe = false,
+		.cull = Cull::Back,
+		.frontFace = FrontFace::CW,
+		.depthBias = 0,
+		.depthBiasClamp = 0.0f,
+		.slopeScaledDepthBias = 0.0f,
+		.enableDepthClip = true,
+		.lineRasterizationMode = LineRasterizationMode::Smooth,
+		.forcedSampleCount = 0,
+		.enableConservativeRaster = false,
 	};
 	const RasterizerDesc RasterizerDesc::FrontCull =
 	{
-		false, Cull::Front, FrontFace::CW, 0, 0.0f, 0.0f, true, LineRasterizationMode::Smooth, 0, false
+		.enableWireframe = false,
+		.cull = Cull::Front,
+		.frontFace = FrontFace::CW,
+		.depthBias = 0,
+		.depthBiasClamp = 0.0f,
+		.slopeScaledDepthBias = 0.0f,
+		.enableDepthClip = true,
+		.lineRasterizationMode = LineRasterizationMode::Smooth,
+		.forcedSampleCount = 0,
+		.enableConservativeRaster = false,
 	};
 
 	const SamplerDesc SamplerDesc::PixelatedRepeatSampler =
 	{
-		TextureFilter::Point, TextureWrapMode::Repeat, TextureWrapMode::Repeat, TextureWrapMode::Repeat,
-		0, // minLOD
-		IGLO_FLOAT32_MAX, // maxLOD
-		0, // mipMapLODBias
-		ComparisonFunc::None,
-		Colors::Black // borderColor
+		.filter = TextureFilter::Point,
+		.wrapU = TextureWrapMode::Repeat,
+		.wrapV = TextureWrapMode::Repeat,
+		.wrapW = TextureWrapMode::Repeat,
+		.minLOD = 0,
+		.maxLOD = IGLO_FLOAT32_MAX,
+		.mipMapLODBias = 0,
+		.comparisonFunc = ComparisonFunc::None,
+		.borderColor = Colors::Black,
 	};
 	const SamplerDesc SamplerDesc::SmoothRepeatSampler =
 	{
-		TextureFilter::AnisotropicX16, TextureWrapMode::Repeat, TextureWrapMode::Repeat, TextureWrapMode::Repeat,
-		0, // minLOD
-		IGLO_FLOAT32_MAX, // maxLOD
-		0, // mipMapLODBias
-		ComparisonFunc::None,
-		Colors::Black // borderColor
+		.filter = TextureFilter::AnisotropicX16,
+		.wrapU = TextureWrapMode::Repeat,
+		.wrapV = TextureWrapMode::Repeat,
+		.wrapW = TextureWrapMode::Repeat,
+		.minLOD = 0,
+		.maxLOD = IGLO_FLOAT32_MAX,
+		.mipMapLODBias = 0,
+		.comparisonFunc = ComparisonFunc::None,
+		.borderColor = Colors::Black,
 	};
 	const SamplerDesc SamplerDesc::SmoothClampSampler =
 	{
-		TextureFilter::AnisotropicX16, TextureWrapMode::Clamp, TextureWrapMode::Clamp, TextureWrapMode::Clamp,
-		0, // minLOD
-		IGLO_FLOAT32_MAX, // maxLOD
-		0, // mipMapLODBias
-		ComparisonFunc::None,
-		Colors::Black // borderColor
+		.filter = TextureFilter::AnisotropicX16,
+		.wrapU = TextureWrapMode::Clamp,
+		.wrapV = TextureWrapMode::Clamp,
+		.wrapW = TextureWrapMode::Clamp,
+		.minLOD = 0,
+		.maxLOD = IGLO_FLOAT32_MAX,
+		.mipMapLODBias = 0,
+		.comparisonFunc = ComparisonFunc::None,
+		.borderColor = Colors::Black,
 	};
 
 	std::string GetGpuVendorNameFromID(uint32_t vendorID)
@@ -572,8 +621,8 @@ namespace ig
 	}
 
 	std::unique_ptr<Pipeline> Pipeline::LoadFromFile(const IGLOContext& context,
-		const std::string& filepathVS, const std::string& entryPointNameVS,
-		const std::string& filepathPS, const std::string& entryPointNamePS,
+		const std::string& filepathVS, const char* entryPointNameVS,
+		const std::string& filepathPS, const char* entryPointNamePS,
 		const RenderTargetDesc& renderTargetDesc, const std::vector<VertexElement>& vertexLayout,
 		PrimitiveTopology primitiveTopology, DepthDesc depth, RasterizerDesc rasterizer, const std::vector<BlendDesc>& blend)
 	{
@@ -602,8 +651,8 @@ namespace ig
 		}
 
 		return CreateGraphics(context,
-			Shader(VS.fileContent, entryPointNameVS),
-			Shader(PS.fileContent, entryPointNamePS),
+			Shader::FromByteVector(VS.fileContent, entryPointNameVS),
+			Shader::FromByteVector(PS.fileContent, entryPointNamePS),
 			renderTargetDesc, vertexLayout,
 			primitiveTopology, depth, rasterizer, blend);
 	}
@@ -771,9 +820,9 @@ namespace ig
 
 	void DescriptorHeap::FreeAllTempResources()
 	{
-		for (uint32_t i = 0; i < (uint32_t)tempResourceIndices.size(); i++)
+		for (size_t i = 0; i < tempResourceIndices.size(); i++)
 		{
-			tempResourceIndices[frameIndex].FreeAllIndices();
+			tempResourceIndices[i].FreeAllIndices();
 		}
 	}
 
@@ -848,6 +897,11 @@ namespace ig
 
 	CommandList::~CommandList()
 	{
+		if (isPending)
+		{
+			isPending = false;
+			context._internal_DecrementNumPendingCommandLists();
+		}
 		Impl_Destroy();
 	}
 
@@ -869,6 +923,15 @@ namespace ig
 
 	void CommandList::Begin()
 	{
+		if (isRecording)
+		{
+			Fatal("Failed to begin recording command list. Reason: CommandList has already begun recording.");
+		}
+		isRecording = true;
+
+		if (!isPending) context._internal_IncrementNumPendingCommandLists();
+		isPending = true;
+
 		// Advance to next frame
 		frameIndex = (frameIndex + 1) % maxFrames;
 
@@ -877,18 +940,23 @@ namespace ig
 
 	void CommandList::End()
 	{
+		if (!isRecording)
+		{
+			Fatal("Failed to end recording command list. Reason: CommandList already wasn't recording.");
+		}
+		isRecording = false;
+
 		Impl_End();
 	}
 
 	SimpleBarrierInfo GetSimpleBarrierInfo(SimpleBarrier simpleBarrier, CommandListType queueType)
 	{
 		SimpleBarrierInfo out;
-		out.discard = (simpleBarrier == SimpleBarrier::Discard);
 
-		bool isGraphicsQueue = (queueType == CommandListType::Graphics);
-		bool isComputeQueue = (queueType == CommandListType::Compute);
+		const bool isGraphicsQueue = (queueType == CommandListType::Graphics);
+		const bool isComputeQueue = (queueType == CommandListType::Compute);
 #ifdef IGLO_D3D12
-		bool isCopyQueue = (queueType == CommandListType::Copy);
+		const bool isCopyQueue = (queueType == CommandListType::Copy);
 #endif
 
 		switch (simpleBarrier)
@@ -914,9 +982,10 @@ namespace ig
 			break;
 
 		case SimpleBarrier::Discard:
-			out.sync = BarrierSync::None;
+			out.sync = BarrierSync::All;
 			out.access = BarrierAccess::NoAccess;
 			out.layout = BarrierLayout::Undefined;
+			out.discard = true;
 			break;
 
 		case SimpleBarrier::PixelShaderResource:
@@ -1019,20 +1088,33 @@ namespace ig
 			if (isComputeQueue) out.layout = BarrierLayout::_ComputeQueue_UnorderedAccess;
 #endif
 #ifdef IGLO_VULKAN
-			out.sync = BarrierSync::Copy;
+			out.sync = BarrierSync::ClearUnorderedAccessView;
 			out.access = BarrierAccess::CopyDest;
 			out.layout = BarrierLayout::CopyDest;
 #endif
 			break;
 
-		case SimpleBarrier::ClearInactiveRenderTarget:
+		case SimpleBarrier::ClearInactiveRenderTexture:
 #ifdef IGLO_D3D12
 			out.sync = BarrierSync::RenderTarget;
 			out.access = BarrierAccess::RenderTarget;
 			out.layout = BarrierLayout::RenderTarget;
 #endif
 #ifdef IGLO_VULKAN
-			out.sync = BarrierSync::Copy;
+			out.sync = BarrierSync::Clear;
+			out.access = BarrierAccess::CopyDest;
+			out.layout = BarrierLayout::CopyDest;
+#endif
+			break;
+
+		case SimpleBarrier::ClearInactiveDepthBuffer:
+#ifdef IGLO_D3D12
+			out.sync = BarrierSync::DepthStencil;
+			out.access = BarrierAccess::DepthStencilWrite;
+			out.layout = BarrierLayout::DepthStencilWrite;
+#endif
+#ifdef IGLO_VULKAN
+			out.sync = BarrierSync::Clear;
 			out.access = BarrierAccess::CopyDest;
 			out.layout = BarrierLayout::CopyDest;
 #endif
@@ -1068,9 +1150,7 @@ namespace ig
 
 	void CommandList::ClearColor(const Texture& renderTexture, Color color, uint32_t numRects, const IntRect* rects)
 	{
-		assert(
-			renderTexture.GetUsage() == TextureUsage::RenderTexture ||
-			renderTexture.GetUsage() == TextureUsage::UnorderedAccessRenderTexture);
+		assert(renderTexture.GetUsage() == TextureUsage::RenderTexture || renderTexture.GetUsage() == TextureUsage::UnorderedAccessRenderTexture);
 		if (numRects > 0)
 		{
 			assert(rects != nullptr);
@@ -1097,13 +1177,13 @@ namespace ig
 
 	void CommandList::ClearUnorderedAccessTextureFloat(const Texture& texture, const float values[4])
 	{
-		assert(texture.GetUsage() == TextureUsage::UnorderedAccess);
+		assert(texture.GetUsage() == TextureUsage::UnorderedAccess || texture.GetUsage() == TextureUsage::UnorderedAccessRenderTexture);
 		Impl_ClearUnorderedAccessTextureFloat(texture, values);
 	}
 
 	void CommandList::ClearUnorderedAccessTextureUInt32(const Texture& texture, const uint32_t values[4])
 	{
-		assert(texture.GetUsage() == TextureUsage::UnorderedAccess);
+		assert(texture.GetUsage() == TextureUsage::UnorderedAccess || texture.GetUsage() == TextureUsage::UnorderedAccessRenderTexture);
 		Impl_ClearUnorderedAccessTextureUInt32(texture, values);
 	}
 
@@ -1185,42 +1265,158 @@ namespace ig
 		SetScissorRectangles(&scissorRect, 1);
 	}
 
-	void CommandList::CopyTexture(const Texture& source, const Texture& destination)
+	void CommandList::CopyTexture(const Texture& src, const Texture& dest)
 	{
-		assert(source.GetUsage() != TextureUsage::Readable && "source texture must not have Readable usage");
+		assert(src.GetUsage() != TextureUsage::Readable && "src texture must not have Readable usage");
 
-		if (destination.GetUsage() == TextureUsage::Readable)
+		if (dest.GetUsage() == TextureUsage::Readable)
 		{
-			CopyTextureToReadableTexture(source, destination);
+			CopyTextureToReadableTexture(src, dest);
 			return;
 		}
 
-		Impl_CopyTexture(source, destination);
+		Impl_CopyTexture(src, dest);
 	}
 
-	void CommandList::CopyTextureSubresource(const Texture& source, uint32_t sourceFaceIndex, uint32_t sourceMipIndex,
-		const Texture& destination, uint32_t destFaceIndex, uint32_t destMipIndex)
+	void CommandList::CopyTextureSubresource(
+		const Texture& src, uint32_t srcFaceIndex, uint32_t srcMipIndex,
+		const Texture& dest, uint32_t destFaceIndex, uint32_t destMipIndex)
 	{
-		assert(source.GetUsage() != TextureUsage::Readable && "source texture must not have Readable usage");
+		assert(src.GetUsage() != TextureUsage::Readable && "src texture must not have Readable usage");
 
-		if (destination.GetUsage() == TextureUsage::Readable)
+		if (dest.GetUsage() == TextureUsage::Readable)
 		{
-			Log(LogType::Error, "Failed to issue a copy texture subresource command."
-				" Reason: The ability to copy a texture subresource to a readable texture subresource is not yet implemented.");
+			// Destination must be a single subresource sized to the source mip being copied.
+			assert(dest.GetMSAA() == MSAA::Disabled && "Readable dest must not be multisampled");
+			assert(dest.GetMipLevels() == 1 && dest.GetNumFaces() == 1 && "Readable dest must be 1 mip and 1 face");
+			assert(destFaceIndex == 0 && destMipIndex == 0 && "Readable dest face and mip index must be 0");
+			assert(dest.GetFormat() == src.GetFormat() && "format mismatch");
+			assert(dest.GetExtent() == Image::CalculateMipExtent(src.GetExtent(), srcMipIndex) && "Readable dest extent must match src mip extent");
+
+			Impl_CopyTextureSubresourceToReadableTexture(src, srcFaceIndex, srcMipIndex, dest);
 			return;
 		}
 
-		Impl_CopyTextureSubresource(source, sourceFaceIndex, sourceMipIndex, destination, destFaceIndex, destMipIndex);
+		Impl_CopyTextureSubresource(src, srcFaceIndex, srcMipIndex, dest, destFaceIndex, destMipIndex);
 	}
 
-	void CommandList::CopyTextureToReadableTexture(const Texture& source, const Texture& destination)
+	void CommandList::CopyTextureRegion(
+		const Texture& src, TextureCopyLocation srcLocation,
+		const Texture& dest, TextureCopyLocation destLocation, Extent2D regionExtent)
 	{
-		assert(
-			source.GetUsage() != TextureUsage::Readable &&
-			destination.GetUsage() == TextureUsage::Readable &&
-			"dest must be Readable, source must be non-readable");
+		assert(src.GetUsage() != TextureUsage::Readable && "src texture must not have Readable usage");
+		assert(dest.GetUsage() != TextureUsage::Readable && "dest texture must not have Readable usage");
 
-		Impl_CopyTextureToReadableTexture(source, destination);
+		Impl_CopyTextureRegion(src, srcLocation, dest, destLocation, regionExtent);
+	}
+
+	void CommandList::CopyTextureToReadableTexture(const Texture& src, const Texture& dest)
+	{
+		assert(src.GetUsage() != TextureUsage::Readable && "src must not be Readable");
+		assert(dest.GetUsage() == TextureUsage::Readable && "dest must be Readable");
+
+		Impl_CopyTextureToReadableTexture(src, dest);
+	}
+
+	Descriptor CommandList::CreateTempConstant(const void* data, uint64_t numBytes) const
+	{
+		const char* errStr = "Failed to create temp shader constant. Reason: ";
+
+		if (!data) Fatal(ToString(errStr, "Data can't be null."));
+		if (numBytes == 0) Fatal(ToString(errStr, "Size can't be zero."));
+		if (!isRecording) Fatal(ToString(errStr, "Command list must be recording."));
+
+		DescriptorHeap& descriptorHeap = context.GetDescriptorHeap();
+		UploadHeap& uploadHeap = context.GetUploadHeap();
+		const BufferPlacementAlignments& placementAlignments = context.GetGraphicsSpecs().bufferPlacementAlignments;
+
+		const Descriptor out = descriptorHeap.AllocateTempResource();
+		const TempBuffer tempBuffer = uploadHeap.AllocateTempBuffer(numBytes, placementAlignments.constant);
+
+		memcpy(tempBuffer.data, data, numBytes);
+
+#ifdef IGLO_D3D12
+		D3D12_CONSTANT_BUFFER_VIEW_DESC desc = {};
+		desc.BufferLocation = tempBuffer.impl.resource->GetGPUVirtualAddress() + tempBuffer.offset;
+		desc.SizeInBytes = (UINT)AlignUp(numBytes, placementAlignments.constant);
+		context.GetD3D12Device()->CreateConstantBufferView(&desc, descriptorHeap.GetD3D12CPUHandle(out));
+#endif
+#ifdef IGLO_VULKAN
+		descriptorHeap.WriteBufferDescriptor(out, VulkanDescriptorType::ConstantBuffer_CBV, tempBuffer.impl.buffer, tempBuffer.offset, numBytes);
+#endif
+
+		return out;
+	}
+
+	Descriptor CommandList::CreateTempStructuredBuffer(const void* data, uint32_t elementStride, uint32_t numElements) const
+	{
+		const char* errStr = "Failed to create temp structured buffer. Reason: ";
+
+		const uint64_t numBytes = (uint64_t)elementStride * numElements;
+
+		if (!data) Fatal(ToString(errStr, "Data can't be null."));
+		if (numBytes == 0) Fatal(ToString(errStr, "Size can't be zero."));
+		if (!isRecording) Fatal(ToString(errStr, "Command list must be recording."));
+
+		DescriptorHeap& descriptorHeap = context.GetDescriptorHeap();
+		UploadHeap& uploadHeap = context.GetUploadHeap();
+		const BufferPlacementAlignments& placementAlignments = context.GetGraphicsSpecs().bufferPlacementAlignments;
+
+		const Descriptor out = descriptorHeap.AllocateTempResource();
+
+#ifdef IGLO_D3D12
+		// In D3D12, structured buffers need a special non-power of 2 element stride alignment,
+		// which is why we allocate 1 extra element here.
+		const TempBuffer tempBuffer = uploadHeap.AllocateTempBuffer(numBytes + elementStride, placementAlignments.rawOrStructuredBuffer);
+
+		// We pretend the entire page is an array of elements.
+		// We must figure out the index of our first element, aligned upwards to 'elementStride'.
+		byte* beginningOfPage = (byte*)tempBuffer.data - tempBuffer.offset;
+		uint64_t firstElementIndex = (tempBuffer.offset / elementStride) + 1; // +1 to align upwards
+		uint64_t firstElementOffset = firstElementIndex * elementStride; // Byte offset of our first element
+		memcpy(beginningOfPage + firstElementOffset, data, numBytes);
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC srv = Buffer::GenerateD3D12Desc_SRV_Structured(numElements, elementStride, firstElementIndex);
+		context.GetD3D12Device()->CreateShaderResourceView(tempBuffer.impl.resource, &srv, descriptorHeap.GetD3D12CPUHandle(out));
+#endif
+#ifdef IGLO_VULKAN
+		const TempBuffer tempBuffer = uploadHeap.AllocateTempBuffer(numBytes, placementAlignments.rawOrStructuredBuffer);
+
+		memcpy(tempBuffer.data, data, numBytes);
+
+		descriptorHeap.WriteBufferDescriptor(out, VulkanDescriptorType::RawOrStructuredBuffer_SRV_UAV, tempBuffer.impl.buffer, tempBuffer.offset, numBytes);
+#endif
+
+		return out;
+	}
+
+	Descriptor CommandList::CreateTempRawBuffer(const void* data, uint64_t numBytes) const
+	{
+		const char* errStr = "Failed to create temp raw buffer. Reason: ";
+
+		if (!data) Fatal(ToString(errStr, "Data can't be null."));
+		if (numBytes == 0) Fatal(ToString(errStr, "Size can't be zero."));
+		if (numBytes % 4 != 0) Fatal(ToString(errStr, "Expected size to be a multiple of 4."));
+		if (!isRecording) Fatal(ToString(errStr, "Command list must be recording."));
+
+		DescriptorHeap& descriptorHeap = context.GetDescriptorHeap();
+		UploadHeap& uploadHeap = context.GetUploadHeap();
+		const BufferPlacementAlignments& placementAlignments = context.GetGraphicsSpecs().bufferPlacementAlignments;
+
+		const Descriptor out = descriptorHeap.AllocateTempResource();
+		const TempBuffer tempBuffer = uploadHeap.AllocateTempBuffer(numBytes, placementAlignments.rawOrStructuredBuffer);
+
+		memcpy(tempBuffer.data, data, numBytes);
+
+#ifdef IGLO_D3D12
+		D3D12_SHADER_RESOURCE_VIEW_DESC srv = Buffer::GenerateD3D12Desc_SRV_Raw(numBytes, tempBuffer.offset / 4);
+		context.GetD3D12Device()->CreateShaderResourceView(tempBuffer.impl.resource, &srv, descriptorHeap.GetD3D12CPUHandle(out));
+#endif
+#ifdef IGLO_VULKAN
+		descriptorHeap.WriteBufferDescriptor(out, VulkanDescriptorType::RawOrStructuredBuffer_SRV_UAV, tempBuffer.impl.buffer, tempBuffer.offset, numBytes);
+#endif
+
+		return out;
 	}
 
 	void UploadHeap::Page::Free(const IGLOContext& context)
@@ -1527,7 +1723,7 @@ namespace ig
 			return;
 		}
 
-		WaitForIdleDevice();
+		WaitForIdleDeviceAndReclaim();
 		DetailedResult result = CreateSwapChain(this->swapChain.extent, this->swapChain.format,
 			numBackBuffers, numFramesInFlight, this->swapChain.presentMode);
 		if (!result)
@@ -1555,7 +1751,7 @@ namespace ig
 	{
 		if (swapChain.format == format) return;
 
-		WaitForIdleDevice();
+		WaitForIdleDeviceAndReclaim();
 		DetailedResult result = CreateSwapChain(swapChain.extent, format, swapChain.numBackBuffers,
 			numFramesInFlight, swapChain.presentMode);
 		if (!result)
@@ -1565,19 +1761,19 @@ namespace ig
 		}
 	}
 
-	MSAA IGLOContext::GetMaxMultiSampleCount(Format textureFormat) const
+	MSAA IGLOContext::GetMaxMSAA(Format textureFormat) const
 	{
-		constexpr uint32_t MaxIgloFormats = 256; // An arbitrary safe upper bound
+		constexpr uint32_t MaxIgloFormats = (uint32_t)Format::COUNT;
 
 		uint32_t formatIndex = (uint32_t)textureFormat;
-		if (formatIndex >= MaxIgloFormats) Fatal("Failed GetMaxMultiSampleCount(). Reason: Invalid format.");
+		if (formatIndex >= MaxIgloFormats) Fatal("Failed GetMaxMSAA(). Reason: Invalid format.");
 
 		if (maxMSAAPerFormat.size() == 0) maxMSAAPerFormat.resize(MaxIgloFormats, 0);
 
 		// If the max MSAA has already been retrieved for this format, then return it.
 		if (maxMSAAPerFormat[formatIndex] != 0) return (MSAA)maxMSAAPerFormat[formatIndex];
 
-		uint32_t maxMSAA = Impl_GetMaxMultiSampleCount(textureFormat);
+		uint32_t maxMSAA = Impl_GetMaxMSAA(textureFormat);
 		maxMSAAPerFormat[formatIndex] = maxMSAA;
 		return (MSAA)maxMSAA;
 	}
@@ -1712,8 +1908,9 @@ namespace ig
 
 		endOfFrame.clear();
 
-		genMipsPipeline = nullptr;
-		bilinearClampSampler = nullptr;
+		pipeline_genMips_pow2 = nullptr;
+		pipeline_genMips_nonPow2 = nullptr;
+		sampler_bilinearClamp = nullptr;
 
 		DestroySwapChainResources();
 
@@ -1792,12 +1989,13 @@ namespace ig
 			if (!result) return result;
 		}
 
-		// Mipmap gen compute pipeline
+		// Mip gen compute pipelines
 		{
-			genMipsPipeline = Pipeline::CreateCompute(*this, Shader(g_CS_GenerateMipmaps, sizeof(g_CS_GenerateMipmaps), "CSMain"));
-			if (!genMipsPipeline)
+			pipeline_genMips_pow2 = Pipeline::CreateCompute(*this, Shader(g_CS_GenerateMips_Pow2, sizeof(g_CS_GenerateMips_Pow2), "CSMain"));
+			pipeline_genMips_nonPow2 = Pipeline::CreateCompute(*this, Shader(g_CS_GenerateMips_NonPow2, sizeof(g_CS_GenerateMips_NonPow2), "CSMain"));
+			if (!pipeline_genMips_pow2 || !pipeline_genMips_nonPow2)
 			{
-				Log(LogType::Warning, "Failed to create mipmap generation compute pipeline.");
+				Log(LogType::Warning, "Failed to create mip gen compute pipelines.");
 			}
 
 			SamplerDesc samplerDesc;
@@ -1806,10 +2004,10 @@ namespace ig
 			samplerDesc.wrapV = TextureWrapMode::Clamp;
 			samplerDesc.wrapW = TextureWrapMode::Clamp;
 
-			bilinearClampSampler = Sampler::Create(*this, samplerDesc);
-			if (!bilinearClampSampler)
+			sampler_bilinearClamp = Sampler::Create(*this, samplerDesc);
+			if (!sampler_bilinearClamp)
 			{
-				Log(LogType::Warning, "Failed to create mipmap generation sampler.");
+				Log(LogType::Warning, "Failed to create mip gen sampler.");
 			}
 		}
 
@@ -1856,10 +2054,24 @@ namespace ig
 			return Receipt();
 		}
 
-		CommandListType cmdType = commandLists[0]->GetCommandListType();
-
+		const CommandListType cmdType = commandLists[0] ? commandLists[0]->GetCommandListType() : CommandListType::Graphics;
 		for (uint32_t i = 0; i < numCommandLists; i++)
 		{
+			if (!commandLists[i])
+			{
+				Log(LogType::Error, ToString(errStr, "A provided command list was nullptr."));
+				return Receipt();
+			}
+			if (commandLists[i]->IsRecording())
+			{
+				Log(LogType::Error, ToString(errStr, "The provided command lists must not be actively recording commands."));
+				return Receipt();
+			}
+			if (!commandLists[i]->IsPending())
+			{
+				Log(LogType::Error, ToString(errStr, "A provided command list has no pending commands."));
+				return Receipt();
+			}
 			if (commandLists[i]->GetCommandListType() != cmdType)
 			{
 				Log(LogType::Error, ToString(errStr, "The provided command lists must share the same command list type."));
@@ -1907,6 +2119,10 @@ namespace ig
 		if (mipLevels < 1 || numFaces < 1)
 		{
 			return DetailedResult::Fail("mipLevels and numFaces must be 1 or higher.");
+		}
+		if (mipLevels >= 32) // 32-bit bitshift limit
+		{
+			return DetailedResult::Fail("mipLevels is too high.");
 		}
 		if (isCubemap && (numFaces % 6 != 0))
 		{
@@ -1993,6 +2209,8 @@ namespace ig
 
 	size_t Image::CalculateMipSize(Extent2D extent, Format format, uint32_t mipIndex)
 	{
+		if (mipIndex >= 32) Fatal("mipIndex too high");
+
 		FormatInfo info = GetFormatInfo(format);
 		uint32_t mipWidth = std::max(uint32_t(1), extent.width >> mipIndex);
 		uint32_t mipHeight = std::max(uint32_t(1), extent.height >> mipIndex);
@@ -2008,6 +2226,8 @@ namespace ig
 
 	uint32_t Image::CalculateMipRowPitch(Extent2D extent, Format format, uint32_t mipIndex)
 	{
+		if (mipIndex >= 32) Fatal("mipIndex too high");
+
 		FormatInfo info = GetFormatInfo(format);
 		uint32_t mipWidth = std::max(uint32_t(1), extent.width >> mipIndex);
 		if (info.blockSize > 0) // Block-compressed format
@@ -2022,6 +2242,8 @@ namespace ig
 
 	Extent2D Image::CalculateMipExtent(Extent2D extent, uint32_t mipIndex)
 	{
+		if (mipIndex >= 32) Fatal("mipIndex too high");
+
 		Extent2D mipExtent;
 		mipExtent.width = std::max(uint32_t(1), extent.width >> mipIndex);
 		mipExtent.height = std::max(uint32_t(1), extent.height >> mipIndex);
@@ -2040,11 +2262,11 @@ namespace ig
 		return numLevels;
 	}
 
-	void* Image::GetMipPixels(uint32_t faceIndex, uint32_t mipIndex) const
+	void* Image::GetPixelsAtSubresource(uint32_t faceIndex, uint32_t mipIndex) const
 	{
 		if (faceIndex >= desc.numFaces || mipIndex >= desc.mipLevels)
 		{
-			Fatal("Out of bounds Image::GetMipPixels");
+			Fatal("Out of bounds Image::GetPixelsAtSubresource");
 		}
 		byte* out = pixelsPtr;
 		out += faceIndex * CalculateTotalSize(desc.extent, desc.format, desc.mipLevels, 1);
@@ -2277,7 +2499,7 @@ namespace ig
 			}
 		}
 
-		// If mipmaps exist
+		// If mips exist
 		if ((header->sCaps.dwCaps1 & DDSCAPS_MIPMAP) && (header->dwMipMapCount > 1))
 		{
 			tempDesc.mipLevels = header->dwMipMapCount;
@@ -2660,69 +2882,99 @@ namespace ig
 
 	void IGLOContext::Present()
 	{
-#ifdef IGLO_D3D12
-		HRESULT hr = 0;
-		switch (swapChain.presentMode)
-		{
-		case PresentMode::Immediate:
-			hr = graphics.swapChain->Present(0, DXGI_PRESENT_ALLOW_TEARING);
-			break;
-		case PresentMode::Mailbox:
-			hr = graphics.swapChain->Present(0, 0);
-			break;
-		case PresentMode::Vsync:
-			hr = graphics.swapChain->Present(1, 0);
-			break;
-		case PresentMode::VsyncHalf:
-			hr = graphics.swapChain->Present(2, 0);
-			break;
-		default:
-			Log(LogType::Error, "Presentation failed. Reason: Invalid present mode.");
-			break;
-		}
-		if (FAILED(hr))
-		{
-			Log(LogType::Error, ToString("Presentation failed. Reason: IDXGISwapChain::Present returned error code: ", (uint32_t)hr, "."));
+		Impl_Present();
 
-			hr = graphics.device->GetDeviceRemovedReason();
-			if (FAILED(hr))
-			{
-				std::string reasonStr;
-				switch (hr)
-				{
-				case DXGI_ERROR_DEVICE_HUNG: reasonStr = "The device has hung."; break;
-				case DXGI_ERROR_DEVICE_REMOVED: reasonStr = "The device was removed."; break;
-				case DXGI_ERROR_DEVICE_RESET: reasonStr = "The device was reset."; break;
-
-				default:
-					reasonStr = "Unknown device removal reason.";
-					break;
-				}
-				Log(LogType::Error, "Device removal detected! Reason: " + reasonStr);
-				if (callbackOnDeviceRemoved) callbackOnDeviceRemoved(reasonStr);
-			}
-		}
-
-		// Wait until the swap chain is ready to present the next frame.
-		// This ensures that the value passed to SetMaximumFrameLatency() is respected.
-		// Waiting for this at the start of the next frame reduces input latency.
-		// Info:
-		// https://learn.microsoft.com/en-us/windows/uwp/gaming/reduce-latency-with-dxgi-1-3-swap-chains
-		// https://www.intel.com/content/www/us/en/developer/articles/code-sample/sample-application-for-direct3d-12-flip-model-swap-chains.html
-		HANDLE swapchainWaitableObject = graphics.swapChain->GetFrameLatencyWaitableObject();
-		WaitForSingleObjectEx(swapchainWaitableObject, 1000, true);
-#endif
-#ifdef IGLO_VULKAN
-		if (graphics.validSwapChain)
-		{
-			VkResult result = commandQueue->Present(graphics.swapChain);
-			HandleVulkanSwapChainResult(result, "presentation");
-		}
-#endif
+		swapChain.hasPresented = true;
 
 		endOfFrame.at(frameIndex).graphicsReceipt = commandQueue->SubmitSignal(CommandListType::Graphics);
+	}
 
-		MoveToNextFrame();
+	void IGLOContext::MoveToNextFrame()
+	{
+		if (_internal_GetNumPendingCommandLists() > 0)
+		{
+			Fatal("Cannot move to next frame while command lists are still pending.");
+		}
+
+		frameIndex = (frameIndex + 1) % numFramesInFlight;
+
+		assert(numFramesInFlight <= maxFramesInFlight);
+		assert(numFramesInFlight <= swapChain.numBackBuffers);
+		assert(frameIndex < endOfFrame.size());
+
+		EndOfFrame& currentFrame = endOfFrame[frameIndex];
+		commandQueue->WaitForCompletion(currentFrame.graphicsReceipt);
+		commandQueue->WaitForCompletion(currentFrame.computeReceipt);
+		commandQueue->WaitForCompletion(currentFrame.copyReceipt);
+
+		{
+			std::lock_guard<std::mutex> lock(pendingCommandListMutex);
+
+			currentFrame.DestroyResources(*this);
+
+			descriptorHeap->NextFrame();
+			uploadHeap->NextFrame();
+		}
+
+		if (!deviceLost)
+		{
+			if (PollDeviceLost()) NotifyDeviceLost();
+		}
+		if (deviceLost) return;
+
+		if (swapChain.hasPresented && swapChain.isValid)
+		{
+			swapChain.hasPresented = false;
+			PostPresent();
+		}
+		if (!swapChain.isValid)
+		{
+			swapChain.hasPresented = false;
+			AttemptRepairSwapChain();
+		}
+	}
+
+	void IGLOContext::NotifyDeviceLost()
+	{
+		swapChain.isValid = false;
+		if (deviceLost) return;
+
+		deviceLost = true;
+
+		std::string errStr = "Graphics device lost";
+
+#ifdef IGLO_D3D12
+		HRESULT hr = graphics.device->GetDeviceRemovedReason();
+		switch (hr)
+		{
+		case DXGI_ERROR_DEVICE_HUNG: errStr += " (hung)"; break;
+		case DXGI_ERROR_DEVICE_REMOVED: errStr += " (removed)"; break;
+		case DXGI_ERROR_DEVICE_RESET: errStr += " (reset)"; break;
+
+		default:
+			break;
+		}
+#endif
+
+		Log(LogType::Error, ToString(errStr, "."));
+		if (callbackOnDeviceLost) callbackOnDeviceLost();
+	}
+
+	void IGLOContext::_internal_IncrementNumPendingCommandLists() const
+	{
+		std::lock_guard<std::mutex> lock(pendingCommandListMutex);
+		numPendingCommandLists++;
+	}
+	void IGLOContext::_internal_DecrementNumPendingCommandLists() const
+	{
+		std::lock_guard<std::mutex> lock(pendingCommandListMutex);
+		if (numPendingCommandLists == 0) ig::Fatal("There are now less than 0 pending command lists, somehow?");
+		numPendingCommandLists--;
+	}
+	uint32_t IGLOContext::_internal_GetNumPendingCommandLists() const
+	{
+		std::lock_guard<std::mutex> lock(pendingCommandListMutex);
+		return numPendingCommandLists;
 	}
 
 	Receipt IGLOContext::Submit(const CommandList& commandList)
@@ -2734,6 +2986,20 @@ namespace ig
 	Receipt IGLOContext::Submit(const CommandList* const* commandLists, uint32_t numCommandLists)
 	{
 		Receipt out = commandQueue->SubmitCommands(commandLists, numCommandLists);
+
+		// An attempted submit is good enough to consider these commands no longer pending
+		if (commandLists)
+		{
+			for (uint32_t i = 0; i < numCommandLists; i++)
+			{
+				if (commandLists[i] && commandLists[i]->IsPending())
+				{
+					commandLists[i]->_internal_MarkAsNotPending();
+					_internal_DecrementNumPendingCommandLists();
+				}
+			}
+		}
+
 		if (!out.IsNull())
 		{
 			switch (commandLists[0]->GetCommandListType())
@@ -2765,8 +3031,8 @@ namespace ig
 
 		if (commandQueue->IsIdle())
 		{
-			// We can safely free all temp resources when GPU is idle.
-			FreeAllTempResources();
+			// The GPU being idle gives us a chance to free temp resources
+			TryFreeAllTempResources(false);
 		}
 	}
 
@@ -2774,18 +3040,41 @@ namespace ig
 	{
 		commandQueue->WaitForIdle();
 
-		// We can safely free all temp resources when GPU is idle.
-		FreeAllTempResources();
+		// The GPU being idle gives us a chance to free temp resources
+		TryFreeAllTempResources(false);
 	}
 
-	void IGLOContext::FreeAllTempResources()
+	void IGLOContext::WaitForIdleDeviceAndReclaim()
 	{
+		commandQueue->WaitForIdle();
+		TryFreeAllTempResources(true);
+	}
+
+	bool IGLOContext::TryFreeAllTempResources(bool mustSucceed)
+	{
+		std::lock_guard<std::mutex> lock(pendingCommandListMutex);
+
+		if (numPendingCommandLists > 0)
+		{
+			if (mustSucceed)
+			{
+				Fatal(ToString(
+					"Failed to free temporary resources because ", numPendingCommandLists, " command list(s) are still pending."
+					" A command list is pending from CommandList::Begin() until IGLOContext::Submit()."
+					" Submit all command lists before calling WaitForIdleDeviceAndReclaim()."));
+			}
+
+			// A pending command list may be referencing some temp resources, so free nothing.
+			return false;
+		}
+
 		descriptorHeap->FreeAllTempResources();
 		uploadHeap->FreeAllTempPages();
 		for (size_t i = 0; i < endOfFrame.size(); i++)
 		{
 			endOfFrame[i].DestroyResources(*this);
 		}
+		return true;
 	}
 
 	void IGLOContext::EndOfFrame::DestroyResources(const IGLOContext& context)
@@ -2802,52 +3091,7 @@ namespace ig
 				currentView = VK_NULL_HANDLE;
 			}
 		}
-#endif
-	}
-
-	void IGLOContext::MoveToNextFrame()
-	{
-		frameIndex = (frameIndex + 1) % numFramesInFlight;
-
-		assert(numFramesInFlight <= maxFramesInFlight);
-		assert(numFramesInFlight <= swapChain.numBackBuffers);
-		assert(frameIndex < endOfFrame.size());
-
-		EndOfFrame& currentFrame = endOfFrame[frameIndex];
-		commandQueue->WaitForCompletion(currentFrame.graphicsReceipt);
-		commandQueue->WaitForCompletion(currentFrame.computeReceipt);
-		commandQueue->WaitForCompletion(currentFrame.copyReceipt);
-
-		currentFrame.DestroyResources(*this);
-
-		descriptorHeap->NextFrame();
-		uploadHeap->NextFrame();
-
-#ifdef IGLO_VULKAN
-		if (graphics.validSwapChain)
-		{
-			VkResult result = commandQueue->AcquireNextVulkanSwapChainImage(graphics.device, graphics.swapChain, UINT64_MAX);
-			HandleVulkanSwapChainResult(result, "image acquisition");
-		}
-		if (!graphics.validSwapChain)
-		{
-			WaitForIdleDevice();
-
-			// To prevent error messages from being spammed when user resizes window to {0,0},
-			// we wait with replacing the swapchain until window size is valid.
-			VkSurfaceCapabilitiesKHR caps = {};
-			vkGetPhysicalDeviceSurfaceCapabilitiesKHR(graphics.physicalDevice, graphics.surface, &caps);
-			if (caps.maxImageExtent.width > 0 && caps.maxImageExtent.height > 0)
-			{
-				DetailedResult dr = CreateSwapChain(swapChain.extent, swapChain.format, swapChain.numBackBuffers,
-					numFramesInFlight, swapChain.presentMode);
-				if (!dr)
-				{
-					Log(LogType::Error, "Failed to replace swapchain. Reason: " + dr.errorMessage);
-				}
-			}
-			WaitForIdleDevice();
-		}
+		delayedDestroyVulkanImageViews.clear();
 #endif
 	}
 
@@ -2868,89 +3112,6 @@ namespace ig
 		endOfFrame[frameIndex].delayedDestroyVulkanImageViews.push_back(imageView);
 	}
 #endif
-
-	Descriptor IGLOContext::CreateTempConstant(const void* data, uint64_t numBytes) const
-	{
-		if (numBytes == 0) Fatal("Failed to create temp shader constant. Reason: Size can't be zero.");
-
-		Descriptor out = descriptorHeap->AllocateTempResource();
-		TempBuffer tempBuffer = uploadHeap->AllocateTempBuffer(numBytes, GetGraphicsSpecs().bufferPlacementAlignments.constant);
-
-		memcpy(tempBuffer.data, data, numBytes);
-
-#ifdef IGLO_D3D12
-		D3D12_CONSTANT_BUFFER_VIEW_DESC desc = {};
-		desc.BufferLocation = tempBuffer.impl.resource->GetGPUVirtualAddress() + tempBuffer.offset;
-		desc.SizeInBytes = (UINT)AlignUp(numBytes, GetGraphicsSpecs().bufferPlacementAlignments.constant);
-		graphics.device->CreateConstantBufferView(&desc, descriptorHeap->GetD3D12CPUHandle(out));
-#endif
-#ifdef IGLO_VULKAN
-		descriptorHeap->WriteBufferDescriptor(out, VulkanDescriptorType::ConstantBuffer_CBV,
-			tempBuffer.impl.buffer, tempBuffer.offset, numBytes);
-#endif
-
-		return out;
-	}
-
-	Descriptor IGLOContext::CreateTempStructuredBuffer(const void* data, uint32_t elementStride, uint32_t numElements) const
-	{
-		uint64_t numBytes = (uint64_t)elementStride * numElements;
-
-		if (numBytes == 0) Fatal("Failed to create temp structured buffer. Reason: Size can't be zero.");
-
-		Descriptor out = descriptorHeap->AllocateTempResource();
-
-#ifdef IGLO_D3D12
-		// In D3D12, structured buffers need a special non-power of 2 element stride alignment,
-		// which is why we allocate 1 extra element here.
-		TempBuffer tempBuffer = uploadHeap->AllocateTempBuffer(numBytes + elementStride,
-			GetGraphicsSpecs().bufferPlacementAlignments.rawOrStructuredBuffer);
-
-		// We pretend the entire page is an array of elements.
-		// We must figure out the index of our first element, aligned upwards to 'elementStride'.
-		byte* beginningOfPage = (byte*)tempBuffer.data - tempBuffer.offset;
-		uint64_t firstElementIndex = (tempBuffer.offset / elementStride) + 1; // +1 to align upwards
-		uint64_t firstElementOffset = firstElementIndex * elementStride; // Byte offset of our first element
-		memcpy(beginningOfPage + firstElementOffset, data, numBytes);
-
-		D3D12_SHADER_RESOURCE_VIEW_DESC srv = Buffer::GenerateD3D12Desc_SRV_Structured(numElements, elementStride, firstElementIndex);
-		graphics.device->CreateShaderResourceView(tempBuffer.impl.resource, &srv, descriptorHeap->GetD3D12CPUHandle(out));
-#endif
-#ifdef IGLO_VULKAN
-		TempBuffer tempBuffer = uploadHeap->AllocateTempBuffer(numBytes, GetGraphicsSpecs().bufferPlacementAlignments.rawOrStructuredBuffer);
-
-		memcpy(tempBuffer.data, data, numBytes);
-
-		descriptorHeap->WriteBufferDescriptor(out, VulkanDescriptorType::RawOrStructuredBuffer_SRV_UAV,
-			tempBuffer.impl.buffer, tempBuffer.offset, numBytes);
-#endif
-
-		return out;
-	}
-
-	Descriptor IGLOContext::CreateTempRawBuffer(const void* data, uint64_t numBytes) const
-	{
-		const char* errStr = "Failed to create temp raw buffer. Reason: ";
-
-		if (numBytes == 0) Fatal(ToString(errStr, "Size can't be zero."));
-		if (numBytes % 4 != 0) Fatal(ToString(errStr, "Expected size to be a multiple of 4."));
-
-		Descriptor out = descriptorHeap->AllocateTempResource();
-		TempBuffer tempBuffer = uploadHeap->AllocateTempBuffer(numBytes, GetGraphicsSpecs().bufferPlacementAlignments.rawOrStructuredBuffer);
-
-		memcpy(tempBuffer.data, data, numBytes);
-
-#ifdef IGLO_D3D12
-		D3D12_SHADER_RESOURCE_VIEW_DESC srv = Buffer::GenerateD3D12Desc_SRV_Raw(numBytes, tempBuffer.offset / 4);
-		graphics.device->CreateShaderResourceView(tempBuffer.impl.resource, &srv, descriptorHeap->GetD3D12CPUHandle(out));
-#endif
-#ifdef IGLO_VULKAN
-		descriptorHeap->WriteBufferDescriptor(out, VulkanDescriptorType::RawOrStructuredBuffer_SRV_UAV,
-			tempBuffer.impl.buffer, tempBuffer.offset, numBytes);
-#endif
-
-		return out;
-	}
 
 	Buffer::~Buffer()
 	{
@@ -3273,6 +3434,11 @@ namespace ig
 			Log(LogType::Error, ToString(errStr, "MSAA is not supported for unordered access textures."));
 			return nullptr;
 		}
+		if (desc.msaa != MSAA::Disabled && desc.usage == TextureUsage::Readable)
+		{
+			Log(LogType::Error, ToString(errStr, "MSAA is not supported for Readable textures."));
+			return nullptr;
+		}
 		if (HasFlag(desc.flags, TextureFlags::DepthBuffer_DenyShaderResource) && desc.usage != TextureUsage::DepthBuffer)
 		{
 			Log(LogType::Error, ToString(errStr, "DepthBuffer_DenyShaderResource flag requires DepthBuffer usage."));
@@ -3307,7 +3473,7 @@ namespace ig
 	}
 
 	std::unique_ptr<Texture> Texture::LoadFromFile(const IGLOContext& context, CommandList& cmd,
-		const std::string& filename, bool generateMipmaps, bool sRGB)
+		const std::string& filename, bool generateMips, bool sRGB)
 	{
 		ReadFileResult file = ReadFile(filename);
 		if (!file.success)
@@ -3320,11 +3486,11 @@ namespace ig
 			Log(LogType::Error, "Failed to load texture from file. Reason: File '" + filename + "' is empty.");
 			return nullptr;
 		}
-		return LoadFromMemory(context, cmd, file.fileContent.data(), file.fileContent.size(), generateMipmaps, sRGB);
+		return LoadFromMemory(context, cmd, file.fileContent.data(), file.fileContent.size(), generateMips, sRGB);
 	}
 
 	std::unique_ptr<Texture> Texture::LoadFromMemory(const IGLOContext& context, CommandList& cmd,
-		const byte* fileData, size_t numBytes, bool generateMipmaps, bool sRGB)
+		const byte* fileData, size_t numBytes, bool generateMips, bool sRGB)
 	{
 		std::unique_ptr<Image> image = Image::LoadFromMemory(fileData, numBytes, false);
 		if (!image) return nullptr;
@@ -3337,25 +3503,22 @@ namespace ig
 					" because no sRGB equivalent was found for this iglo format: ", GetFormatName(image->GetFormat())));
 			}
 		}
-		return LoadFromMemory(context, cmd, *image, generateMipmaps);
+		return LoadFromMemory(context, cmd, *image, generateMips);
 	}
 
-	std::unique_ptr<Texture> Texture::LoadFromMemory(const IGLOContext& context, CommandList& cmd,
-		const Image& image, bool generateMipmaps)
+	std::unique_ptr<Texture> Texture::LoadFromMemory(const IGLOContext& context, CommandList& cmd, const Image& image, bool generateMips)
 	{
 		const char* errStr = "Failed to create texture from image. Reason: ";
 
-		// Should we generate mips?
-		uint32_t fullMipLevels = Image::CalculateNumMips(image.GetExtent());
-		bool proceedWithMipGen = generateMipmaps && (fullMipLevels > 1) && (image.GetMipLevels() == 1);
+		bool proceedWithMipGen = generateMips;
 
-		// Can we generate mips?
-		if (proceedWithMipGen)
+		if (generateMips)
 		{
+			// Can we generate mips?
 			DetailedResult result = ValidateMipGeneration(cmd.GetCommandListType(), image);
 			if (!result)
 			{
-				Log(LogType::Warning, "Unable to generate mipmaps for texture. Reason: " + result.errorMessage);
+				Log(LogType::Warning, "Unable to generate mips for texture. Reason: " + result.errorMessage);
 				proceedWithMipGen = false;
 			}
 		}
@@ -3367,7 +3530,7 @@ namespace ig
 		selfDesc.msaa = MSAA::Disabled;
 		selfDesc.isCubemap = image.IsCubemap();
 		selfDesc.numFaces = image.GetNumFaces();
-		selfDesc.mipLevels = proceedWithMipGen ? fullMipLevels : image.GetMipLevels();
+		selfDesc.mipLevels = proceedWithMipGen ? Image::CalculateNumMips(image.GetExtent()) : image.GetMipLevels();
 
 		std::unique_ptr<Texture> out = Create(context, selfDesc);
 		if (!out)
@@ -3378,12 +3541,7 @@ namespace ig
 
 		if (proceedWithMipGen)
 		{
-			DetailedResult result = out->GenerateMips(cmd, image);
-			if (!result)
-			{
-				Log(LogType::Error, ToString(errStr, result.errorMessage));
-				return nullptr;
-			}
+			out->GenerateMips(cmd, image);
 		}
 		else
 		{
@@ -3409,30 +3567,34 @@ namespace ig
 
 	DetailedResult Texture::ValidateMipGeneration(CommandListType cmdListType, const Image& image)
 	{
-		if (GetFormatInfo(image.GetFormat()).blockSize != 0)
+		if (image.GetDesc().mipLevels > 1)
 		{
-			return DetailedResult::Fail("Mipmap generation is not supported for block compression formats.");
+			return DetailedResult::Fail("Source texture must contain exactly 1 mip level.");
+		}
+		else if (Image::CalculateNumMips(image.GetExtent()) <= 1)
+		{
+			return DetailedResult::Fail("Source texture is too small to fit any additional mips.");
+		}
+		else if (GetFormatInfo(image.GetFormat()).blockSize != 0)
+		{
+			return DetailedResult::Fail("Mip generation is not supported for block compression formats.");
 		}
 		else if (image.GetNumFaces() > 1)
 		{
-			return DetailedResult::Fail("Mipmap generation is not yet supported for cube maps and texture arrays.");
-		}
-		else if (!IsPowerOf2(image.GetWidth()) || !IsPowerOf2(image.GetHeight()))
-		{
-			return DetailedResult::Fail("Mipmap generation is not yet supported for non power of 2 textures.");
+			return DetailedResult::Fail("Mip generation is not yet supported for cube maps and texture arrays.");
 		}
 		else if (cmdListType == CommandListType::Copy)
 		{
-			return DetailedResult::Fail("Mipmap generation can't be performed with a 'Copy' command list type.");
+			return DetailedResult::Fail("Mip generation can't be performed with a 'Copy' command list type.");
 		}
 
 		return DetailedResult::Success();
 	}
 
-	DetailedResult Texture::GenerateMips(CommandList& cmd, const Image& image)
+	void Texture::GenerateMips(CommandList& cmd, const Image& image)
 	{
-		assert(desc.mipLevels > 1);
-		assert(image.GetExtent() == desc.extent);
+		if (desc.mipLevels <= 1) Fatal("Unexpected mip gen params");
+		if (image.GetExtent() != desc.extent) Fatal("Unexpected mip gen params");
 
 		Extent2D nextMipExtent = Image::CalculateMipExtent(desc.extent, 1);
 		FormatInfo formatInfo = GetFormatInfo(desc.format);
@@ -3448,43 +3610,42 @@ namespace ig
 		unorderedDesc.numFaces = desc.numFaces;
 		unorderedDesc.mipLevels = desc.mipLevels - 1;
 		unorderedDesc.flags = TextureFlags::SkipDescriptorCreation;
-		std::unique_ptr<Texture> unorderedTexture = Texture::Create(context, unorderedDesc);
-		if (!unorderedTexture)
+		std::unique_ptr<Texture> uavTex = Texture::Create(context, unorderedDesc);
+		if (!uavTex)
 		{
-			return DetailedResult::Fail("Failed to create unordered access texture for mipmap generation.");
+			Fatal("Failed to create unordered access texture for mip generation.");
 		}
-		const Texture& unorderedRef = *unorderedTexture;
-		context.DelayedDestroyTexture(std::move(unorderedTexture));
 
 		cmd.AddTextureBarrierAtSubresource(*this, SimpleBarrier::Discard, SimpleBarrier::CopyDest, 0, 0);
 		cmd.FlushBarriers();
 
-		// Upload the first and largest mipmap to this texture
+		// Upload the first and largest mip to this texture
 		SetPixelsAtSubresource(cmd, image, 0, 0);
 
-		struct MipmapGenPushConstants
+		const bool isPow2 = IsPowerOf2(desc.extent.width) && IsPowerOf2(desc.extent.height);
+		const uint32_t lastMip = desc.mipLevels - 1;
+		for (uint32_t i = 0; i < lastMip;)
 		{
-			uint32_t srcTextureIndex = IGLO_UINT32_MAX;
-			uint32_t destTextureIndex = IGLO_UINT32_MAX;
-			uint32_t bilinearClampSamplerIndex = IGLO_UINT32_MAX;
-			uint32_t is_sRGB = 0;
-			Vector2 inverseDestTextureSize;
-		};
-		MipmapGenPushConstants pushConstants;
-		pushConstants.bilinearClampSamplerIndex = context.GetBilinearClampSamplerDescriptor().heapIndex;
-		pushConstants.is_sRGB = formatInfo.is_sRGB;
+			const uint32_t remainingMipsToGenerate = lastMip - i;
+			const uint32_t numMips = isPow2 ? std::min(remainingMipsToGenerate, 4u) : 1;
+			assert(numMips >= 1 && numMips <= 4);
 
-		for (uint32_t i = 0; i < desc.mipLevels - 1; i++)
-		{
 			DescriptorHeap& heap = context.GetDescriptorHeap();
 
 			Descriptor srv = heap.AllocateTempResource();
-			Descriptor uav = heap.AllocateTempResource();
-			pushConstants.srcTextureIndex = srv.heapIndex;
-			pushConstants.destTextureIndex = uav.heapIndex;
+			const uint32_t srcTextureIndex = srv.heapIndex;
 
-			Extent2D destDimensions = Image::CalculateMipExtent(image.GetExtent(), i + 1);
-			pushConstants.inverseDestTextureSize = Vector2(1.0f / (float)destDimensions.width, 1.0f / (float)destDimensions.height);
+			Descriptor uav[4] = {};
+			uint32_t destIndex[4] = { IGLO_UINT32_MAX, IGLO_UINT32_MAX, IGLO_UINT32_MAX, IGLO_UINT32_MAX };
+			for (uint32_t m = 0; m < numMips; m++)
+			{
+				uav[m] = heap.AllocateTempResource();
+				destIndex[m] = uav[m].heapIndex;
+			}
+
+			const Extent2D srcExtent = image.GetMipExtent(i);
+			const Extent2D destExtent = image.GetMipExtent(i + 1);
+			const Vector2 inverseDestTextureSize = Vector2(1.0f / (float)destExtent.width, 1.0f / (float)destExtent.height);
 
 #ifdef IGLO_D3D12
 			auto device = context.GetD3D12Device();
@@ -3502,8 +3663,11 @@ namespace ig
 			D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 			uavDesc.Format = GetFormatInfoDXGI(format_non_sRGB).dxgiFormat;
 			uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-			uavDesc.Texture2D.MipSlice = i;
-			device->CreateUnorderedAccessView(unorderedRef.GetD3D12Resource(), nullptr, &uavDesc, heap.GetD3D12CPUHandle(uav));
+			for (uint32_t m = 0; m < numMips; m++)
+			{
+				uavDesc.Texture2D.MipSlice = i + m;
+				device->CreateUnorderedAccessView(uavTex->GetD3D12Resource(), nullptr, &uavDesc, heap.GetD3D12CPUHandle(uav[m]));
+			}
 #endif
 #ifdef IGLO_VULKAN
 			VkDevice device = context.GetVulkanDevice();
@@ -3516,45 +3680,127 @@ namespace ig
 				image.GetFormat(), false, numFaces, baseMip, mipLevels);
 			if (!view_srv)
 			{
-				return DetailedResult::Fail("Failed to create source image view for mipmap generation.");
+				Fatal("Failed to create source image view for mip generation.");
 			}
 			heap.WriteImageDescriptor(srv, VulkanDescriptorType::Texture_SRV, view_srv, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 			context.DelayedDestroyVulkanImageView(view_srv);
 
 			// UAV
-			VkImageView view_uav = Texture::CreateImageView(device, unorderedRef.GetVulkanImage(), VK_IMAGE_ASPECT_COLOR_BIT,
-				format_non_sRGB, false, numFaces, baseMip, mipLevels);
-			if (!view_uav)
+			for (uint32_t m = 0; m < numMips; m++)
 			{
-				return DetailedResult::Fail("Failed to create destination image view for mipmap generation.");
+				VkImageView view_uav = Texture::CreateImageView(device, uavTex->GetVulkanImage(), VK_IMAGE_ASPECT_COLOR_BIT,
+					format_non_sRGB, false, numFaces, baseMip + m, mipLevels);
+				if (!view_uav)
+				{
+					Fatal("Failed to create destination image view for mip generation.");
+				}
+				heap.WriteImageDescriptor(uav[m], VulkanDescriptorType::Texture_UAV, view_uav, VK_IMAGE_LAYOUT_GENERAL);
+				context.DelayedDestroyVulkanImageView(view_uav);
 			}
-			heap.WriteImageDescriptor(uav, VulkanDescriptorType::Texture_UAV, view_uav, VK_IMAGE_LAYOUT_GENERAL);
-			context.DelayedDestroyVulkanImageView(view_uav);
 #endif
 
 			cmd.AddTextureBarrierAtSubresource(*this, SimpleBarrier::CopyDest, SimpleBarrier::ComputeShaderResource, 0, i);
-			cmd.AddTextureBarrierAtSubresource(unorderedRef, SimpleBarrier::Discard, SimpleBarrier::ComputeShaderUnorderedAccess, 0, i);
+			for (uint32_t m = 0; m < numMips; m++)
+			{
+				cmd.AddTextureBarrierAtSubresource(*uavTex, SimpleBarrier::Discard, SimpleBarrier::ComputeShaderUnorderedAccess, 0, i + m);
+			}
 			cmd.FlushBarriers();
 
-			cmd.SetPipeline(context.GetMipmapGenerationPipeline());
-			cmd.SetComputePushConstants(&pushConstants, sizeof(pushConstants));
-			cmd.DispatchCompute(
-				std::max(destDimensions.width / 8, 1U),
-				std::max(destDimensions.height / 8, 1U),
-				1);
+			if (isPow2)
+			{
+				cmd.SetPipeline(context.GetPipeline_GenerateMips_Pow2());
+				struct PushConstants_Pow2
+				{
+					Vector2 inverseDestTextureSize;
+					Extent2D destTextureSize;
+					uint32_t numMips = 0;
+					uint32_t is_sRGB = 0;
+					uint32_t bilinearClampSamplerIndex = IGLO_UINT32_MAX;
+					uint32_t srcTextureIndex = IGLO_UINT32_MAX;
+					uint32_t destTextureIndex0 = IGLO_UINT32_MAX;
+					uint32_t destTextureIndex1 = IGLO_UINT32_MAX;
+					uint32_t destTextureIndex2 = IGLO_UINT32_MAX;
+					uint32_t destTextureIndex3 = IGLO_UINT32_MAX;
+				}
+				p =
+				{
+					.inverseDestTextureSize = inverseDestTextureSize,
+					.destTextureSize = destExtent,
+					.numMips = numMips,
+					.is_sRGB = formatInfo.is_sRGB,
+					.bilinearClampSamplerIndex = context.GetSampler_BilinearClamp().heapIndex,
+					.srcTextureIndex = srcTextureIndex,
+					.destTextureIndex0 = destIndex[0],
+					.destTextureIndex1 = destIndex[1],
+					.destTextureIndex2 = destIndex[2],
+					.destTextureIndex3 = destIndex[3],
+				};
+				cmd.SetComputePushConstants(&p, sizeof(p));
+				cmd.DispatchCompute(
+					std::max(destExtent.width / 8, 1u),
+					std::max(destExtent.height / 8, 1u),
+					1);
+			}
+			else
+			{
+				cmd.SetPipeline(context.GetPipeline_GenerateMips_NonPow2());
+				struct PushConstants_NonPow2
+				{
+					Extent2D srcTextureSize;
+					Extent2D destTextureSize;
+					uint32_t is_sRGB = 0;
+					uint32_t bilinearClampSamplerIndex = IGLO_UINT32_MAX;
+					uint32_t srcTextureIndex = IGLO_UINT32_MAX;
+					uint32_t destTextureIndex = IGLO_UINT32_MAX;
+				}
+				p =
+				{
+					.srcTextureSize = srcExtent,
+					.destTextureSize = destExtent,
+					.is_sRGB = formatInfo.is_sRGB,
+					.bilinearClampSamplerIndex = context.GetSampler_BilinearClamp().heapIndex,
+					.srcTextureIndex = srcTextureIndex,
+					.destTextureIndex = destIndex[0],
+				};
+				cmd.SetComputePushConstants(&p, sizeof(p));
+				cmd.DispatchCompute(
+					std::max((destExtent.width + 7) / 8, 1u),
+					std::max((destExtent.height + 7) / 8, 1u),
+					1);
+			}
 
 			cmd.AddTextureBarrierAtSubresource(*this, SimpleBarrier::ComputeShaderResource, SimpleBarrier::PixelShaderResource, 0, i);
-			cmd.AddTextureBarrierAtSubresource(*this, SimpleBarrier::Discard, SimpleBarrier::CopyDest, 0, i + 1);
-			cmd.AddTextureBarrierAtSubresource(unorderedRef, SimpleBarrier::ComputeShaderUnorderedAccess, SimpleBarrier::CopySource, 0, i);
+			for (uint32_t m = 0; m < numMips; m++)
+			{
+				cmd.AddTextureBarrierAtSubresource(*this, SimpleBarrier::Discard, SimpleBarrier::CopyDest, 0, i + m + 1);
+				cmd.AddTextureBarrierAtSubresource(*uavTex, SimpleBarrier::ComputeShaderUnorderedAccess, SimpleBarrier::CopySource, 0, i + m);
+			}
 			cmd.FlushBarriers();
 
-			cmd.CopyTextureSubresource(unorderedRef, 0, i, *this, 0, i + 1);
+			for (uint32_t m = 0; m < numMips; m++)
+			{
+				cmd.CopyTextureSubresource(*uavTex, 0, i + m, *this, 0, i + m + 1);
+			}
+
+			const uint32_t nextSrcMip = i + numMips;
+			const bool hasNextDispatch = (nextSrcMip < lastMip);
+			for (uint32_t m = 0; m < numMips; m++)
+			{
+				const uint32_t realMip = i + m + 1;
+				const bool isNextSource = hasNextDispatch && (realMip == nextSrcMip);
+				if (!isNextSource)
+				{
+					cmd.AddTextureBarrierAtSubresource(*this, SimpleBarrier::CopyDest, SimpleBarrier::PixelShaderResource, 0, realMip);
+				}
+			}
+			cmd.FlushBarriers();
+
+			i += numMips;
 		}
 
-		cmd.AddTextureBarrierAtSubresource(*this, SimpleBarrier::CopyDest, SimpleBarrier::PixelShaderResource, 0, desc.mipLevels - 1);
-		cmd.FlushBarriers();
-
-		return DetailedResult::Success();
+		// The unordered access texture won't be destroyed until after the GPU
+		// has finished executing all commands associated with this command list.
+		context.DelayedDestroyTexture(std::move(uavTex));
 	}
 
 	void Texture::SetPixels(CommandList& cmd, const Image& srcImage)
@@ -3600,7 +3846,7 @@ namespace ig
 		}
 
 		cmd.CopyTempBufferToTexture(tempBuffer, *this);
-		}
+	}
 
 	void Texture::SetPixels(CommandList& cmd, const void* pixelData)
 	{
@@ -3656,7 +3902,7 @@ namespace ig
 		}
 
 		cmd.CopyTempBufferToTextureSubresource(tempBuffer, *this, destFaceIndex, destMipIndex);
-		}
+	}
 
 	void Texture::SetPixelsAtSubresource(CommandList& cmd, const void* pixelData, uint32_t destFaceIndex, uint32_t destMipIndex)
 	{
@@ -3680,30 +3926,12 @@ namespace ig
 		assert(destImage.GetNumFaces() == desc.numFaces && "image must match texture");
 		assert(destImage.GetMipLevels() == desc.mipLevels && "image must match texture");
 
-		const uint32_t frameIndex = context.GetFrameIndex();
+		uint32_t frameIndex = context.GetFrameIndex();
 
 		assert(frameIndex < GetPerFrameArrayLength());
 		assert(implPerFrame);
-		assert(implPerFrame[frameIndex].mapped);
 
-		byte* destPtr = (byte*)destImage.GetPixels();
-		byte* srcPtr = (byte*)implPerFrame[frameIndex].mapped;
-		const uint32_t textureRowPitch = context.GetGraphicsSpecs().bufferPlacementAlignments.textureRowPitch;
-		for (uint32_t faceIndex = 0; faceIndex < desc.numFaces; faceIndex++)
-		{
-			for (uint32_t mipIndex = 0; mipIndex < desc.mipLevels; mipIndex++)
-			{
-				size_t srcRowPitch = AlignUp(Image::CalculateMipRowPitch(desc.extent, desc.format, mipIndex), textureRowPitch);
-				size_t destRowPitch = destImage.GetMipRowPitch(mipIndex);
-				for (uint64_t destProgress = 0; destProgress < destImage.GetMipSize(mipIndex); destProgress += destRowPitch)
-				{
-					memcpy(destPtr, srcPtr, destRowPitch);
-					srcPtr += srcRowPitch;
-					destPtr += destRowPitch;
-					assert(destProgress + destRowPitch <= destImage.GetMipSize(mipIndex));
-				}
-			}
-		}
+		Impl_ReadPixels(destImage, frameIndex);
 	}
 
 	std::unique_ptr<Image> Texture::ReadPixels()
@@ -3767,4 +3995,4 @@ namespace ig
 		return descriptor;
 	}
 
-	} //end of namespace ig
+} //end of namespace ig

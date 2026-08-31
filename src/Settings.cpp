@@ -119,7 +119,7 @@ void Settings::Reset()
 	geneInterpreter.maxGravity = 800.0f;
 
 	// [Graphics]
-	presentMode = (uint32_t)ig::PresentMode::Immediate;
+	presentMode = (uint32_t)ig::PresentMode::Mailbox;
 	frameRateLimit = 120;
 	cameraScale = 11.0f; // Bigger number = everything looks bigger
 	clearColor = ig::Color32(0xFFF0DACD);

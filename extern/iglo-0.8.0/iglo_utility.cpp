@@ -70,6 +70,22 @@ namespace ig
 		}
 	}
 
+	void LogLimited(uint32_t& in_out_counter, LogType type, const std::string& message, uint32_t maxLogCount)
+	{
+		if (in_out_counter >= maxLogCount) return;
+
+		in_out_counter++;
+		
+		if (in_out_counter >= maxLogCount)
+		{
+			Log(type, ToString(message, "\n(This message was logged ", maxLogCount, " times and will not be logged again.)"));
+		}
+		else
+		{
+			Log(type, message);
+		}
+	}
+
 	void SetLogCallback(CallbackLog logFunc)
 	{
 		logCallback = logFunc;
@@ -100,7 +116,7 @@ namespace ig
 			this->Clear();
 			return *this;
 		}
-		uint64_t newElementCount = GetElementCount(a.booleanCount, elementSize);
+		uint64_t newElementCount = GetElementCount(a.booleanCount, ElementSize);
 		this->booleanCount = a.booleanCount;
 		this->data = std::make_unique<uint8_t[]>(newElementCount);
 		memcpy(this->data.get(), a.data.get(), newElementCount);
@@ -110,8 +126,8 @@ namespace ig
 	bool PackedBoolArray::GetAt(uint64_t index) const
 	{
 		assert(index < booleanCount && "out of bounds");
-		const uint64_t whatElement = index / elementSize;
-		const uint32_t whatBit = index % elementSize;
+		const uint64_t whatElement = index / ElementSize;
+		const uint32_t whatBit = index % ElementSize;
 		const bool isTrue = (data[whatElement] & (1 << whatBit));
 		return isTrue;
 	}
@@ -125,16 +141,16 @@ namespace ig
 	void PackedBoolArray::SetTrue(uint64_t index)
 	{
 		assert(index < booleanCount && "out of bounds");
-		const uint64_t whatElement = index / elementSize;
-		const uint32_t whatBit = index % elementSize;
+		const uint64_t whatElement = index / ElementSize;
+		const uint32_t whatBit = index % ElementSize;
 		data[whatElement] |= (1 << whatBit);
 	}
 
 	void PackedBoolArray::SetFalse(uint64_t index)
 	{
 		assert(index < booleanCount && "out of bounds");
-		const uint64_t whatElement = index / elementSize;
-		const uint32_t whatBit = index % elementSize;
+		const uint64_t whatElement = index / ElementSize;
+		const uint32_t whatBit = index % ElementSize;
 		data[whatElement] &= ~(1 << whatBit);
 	}
 
@@ -159,20 +175,22 @@ namespace ig
 		if (booleanCount == 0)
 		{
 			booleanCount = size;
-			data = std::make_unique<uint8_t[]>(GetElementCount(size, elementSize));
+			data = std::make_unique<uint8_t[]>(GetElementCount(size, ElementSize));
 			AssignValueToAll(initialValue);
 			return;
 		}
 		// If size is expanded...
 		if (size > booleanCount)
 		{
-			uint64_t elemCountOld = GetElementCount(booleanCount, elementSize);
-			uint64_t elemCountNew = GetElementCount(size, elementSize);
+			const uint64_t elemCountOld = GetElementCount(booleanCount, ElementSize);
+			const uint64_t elemCountNew = GetElementCount(size, ElementSize);
 
 			// If there is no need to add any more elements, just assign the new values
 			if (elemCountOld == elemCountNew)
 			{
-				for (uint64_t i = booleanCount; i < size; i++)
+				const uint64_t oldBooleanCount = booleanCount;
+				booleanCount = size;
+				for (uint64_t i = oldBooleanCount; i < size; i++)
 				{
 					if (initialValue)
 					{
@@ -183,7 +201,6 @@ namespace ig
 						SetFalse(i);
 					}
 				}
-				booleanCount = size;
 				return;
 			}
 			else
@@ -200,9 +217,12 @@ namespace ig
 				std::fill(data.get() + elemCountOld, data.get() + elemCountNew, fillValue);
 
 				// Assign values to the small number of booleans sitting between the old and new elements.
-				// For example, assuming 8 bits per element, if booleanCount is 7, then there is 1 bit remaining to fill in.
-				uint64_t target = booleanCount + uint64_t(elementSize - (booleanCount % elementSize));
-				for (uint64_t i = booleanCount; i < target; i++)
+				// For example, assuming 8 bits per element, if booleanCount went from 7 to 32,
+				// then there is 1 bit remaining to fill in (the 8th bit).
+				uint64_t target = elemCountOld * ElementSize;
+				const uint64_t oldBooleanCount = booleanCount;
+				booleanCount = size;
+				for (uint64_t i = oldBooleanCount; i < target; i++)
 				{
 					if (initialValue)
 					{
@@ -213,15 +233,14 @@ namespace ig
 						SetFalse(i);
 					}
 				}
-				booleanCount = size;
 				return;
 			}
 		}
 		// If size is reduced...
 		else if (size < booleanCount)
 		{
-			uint64_t elemCountOld = GetElementCount(booleanCount, elementSize);
-			uint64_t elemCountNew = GetElementCount(size, elementSize);
+			uint64_t elemCountOld = GetElementCount(booleanCount, ElementSize);
+			uint64_t elemCountNew = GetElementCount(size, ElementSize);
 
 			// If there is no need to remove any elements, do nothing
 			if (elemCountOld == elemCountNew)
@@ -247,7 +266,7 @@ namespace ig
 	void PackedBoolArray::AssignValueToAll(bool value)
 	{
 		if (booleanCount == 0) return;
-		uint64_t numElements = GetElementCount(booleanCount, elementSize);
+		uint64_t numElements = GetElementCount(booleanCount, ElementSize);
 		uint8_t fillValue = value ? 0xff : 0;
 		std::fill(data.get(), data.get() + numElements, fillValue);
 	}
@@ -498,31 +517,6 @@ namespace ig
 		return s;
 	}
 
-	bool Quaternion::operator == (const Quaternion& a) const
-	{
-		return a.x == x && a.y == y && a.z == z && a.w == w;
-	}
-	bool Quaternion::operator != (const Quaternion& a) const
-	{
-		return !operator==(a);
-	}
-	Quaternion& Quaternion::operator *=(const Quaternion& a)
-	{
-		*this = Quaternion(
-			w * a.x + x * a.w + y * a.z - z * a.y,
-			w * a.y - x * a.z + y * a.w + z * a.x,
-			w * a.z + x * a.y - y * a.x + z * a.w,
-			w * a.w - x * a.x - y * a.y - z * a.z);
-		return *this;
-	}
-	Quaternion& Quaternion::operator *= (const float& a)
-	{
-		x *= a;
-		y *= a;
-		z *= a;
-		w *= a;
-		return *this;
-	}
 	Quaternion Quaternion::AxisAngle(const Vector3& axis, float angleRadians)
 	{
 		Vector3 v = axis.GetNormalized() * std::sin(0.5f * angleRadians);
@@ -697,8 +691,8 @@ namespace ig
 	Matrix4x4 Matrix4x4::PerspectiveFovLH(float aspectRatio, float fovInDegrees, float zNear, float zFar)
 	{
 		return Matrix4x4(
-			(1.0f / std::tan(float(IGLO_ToRadian(fovInDegrees)) / 2.0f)) / aspectRatio, 0, 0, 0,
-			0, 1.0f / std::tan(float(IGLO_ToRadian(fovInDegrees)) / 2.0f), 0, 0,
+			(1.0f / std::tan(float(ToRadians(fovInDegrees)) / 2.0f)) / aspectRatio, 0, 0, 0,
+			0, 1.0f / std::tan(float(ToRadians(fovInDegrees)) / 2.0f), 0, 0,
 			0, 0, zFar / (zFar - zNear), 1.0f,
 			0, 0, -zNear * zFar / (zFar - zNear), 0);
 	}
@@ -706,8 +700,8 @@ namespace ig
 	Matrix4x4 Matrix4x4::PerspectiveFovRH(float aspectRatio, float fovInDegrees, float zNear, float zFar)
 	{
 		return Matrix4x4(
-			(1.0f / std::tan(float(IGLO_ToRadian(fovInDegrees)) / 2.0f)) / aspectRatio, 0, 0, 0,
-			0, 1.0f / std::tan(float(IGLO_ToRadian(fovInDegrees)) / 2.0f), 0, 0,
+			(1.0f / std::tan(float(ToRadians(fovInDegrees)) / 2.0f)) / aspectRatio, 0, 0, 0,
+			0, 1.0f / std::tan(float(ToRadians(fovInDegrees)) / 2.0f), 0, 0,
 			0, 0, zFar / (zNear - zFar), -1.0f,
 			0, 0, -zNear * zFar / (zFar - zNear), 0);
 	}
@@ -782,42 +776,18 @@ namespace ig
 		return s;
 	}
 
-	bool Extent2D::operator == (const Extent2D& a) const
-	{
-		return ((a.width == width) && (a.height == height));
-	}
-	bool Extent2D::operator != (const Extent2D& a) const
-	{
-		return !operator==(a);
-	}
 	std::string Extent2D::ToString() const
 	{
 		std::string s = "(" + std::to_string(width) + ", " + std::to_string(height) + ")";
 		return s;
 	}
 
-	bool Extent3D::operator == (const Extent3D& a) const
-	{
-		return ((a.width == width) && (a.height == height) && (a.depth == depth));
-	}
-	bool Extent3D::operator != (const Extent3D& a) const
-	{
-		return !operator==(a);
-	}
 	std::string Extent3D::ToString() const
 	{
 		std::string s = "(" + std::to_string(width) + ", " + std::to_string(height) + ", " + std::to_string(depth) + ")";
 		return s;
 	}
 
-	bool IntPoint::operator == (const IntPoint& a) const
-	{
-		return ((a.x == x) && (a.y == y));
-	}
-	bool IntPoint::operator != (const IntPoint& a) const
-	{
-		return !operator==(a);
-	}
 	std::string IntPoint::ToString() const
 	{
 		std::string s = "(" + std::to_string(x) + ", " + std::to_string(y) + ")";
@@ -868,16 +838,6 @@ namespace ig
 	bool IntRect::OverlapsWithRect(IntRect rect) const
 	{
 		return (right > rect.left && rect.right > left && bottom > rect.top && rect.bottom > top);
-	}
-
-	bool IntRect::operator == (const IntRect& a) const
-	{
-		return ((a.left == left) && (a.top == top) && (a.right == right) && (a.bottom == bottom));
-	}
-
-	bool IntRect::operator != (const IntRect& a) const
-	{
-		return !operator==(a);
 	}
 
 	bool FloatRect::InclusiveContainsPoint(float pointX, float pointY) const
@@ -945,35 +905,6 @@ namespace ig
 		return out;
 	}
 
-	bool FloatRect::operator == (const FloatRect& a) const
-	{
-		return ((a.left == left) && (a.top == top) && (a.right == right) && (a.bottom == bottom));
-	}
-
-	bool FloatRect::operator != (const FloatRect& a) const
-	{
-		return !operator==(a);
-	}
-
-
-	bool Color32::operator == (const Color32& a) const
-	{
-		return a.rgba == rgba;
-	}
-	bool Color32::operator != (const Color32& a) const
-	{
-		return !operator==(a);
-	}
-
-
-	bool Color::operator == (const Color& a) const
-	{
-		return ((a.red == red) && (a.green == green) && (a.blue == blue) && (a.alpha == alpha));
-	}
-	bool Color::operator != (const Color& a) const
-	{
-		return !operator==(a);
-	}
 	Color32 Color::ToColor32() const
 	{
 		float r = std::clamp(red, 0.0f, 1.0f);
@@ -2492,35 +2423,6 @@ namespace ig
 		bool NextProbability(float probability) { return instance.NextProbability(probability); }
 		float NextFloat(float min, float max) { return instance.NextFloat(min, max); }
 		double NextDouble(double min, double max) { return instance.NextDouble(min, max); }
-	}
-
-	uint64_t AlignUp(uint64_t value, uint64_t alignment)
-	{
-		if (alignment == 0) Fatal("AlignUp: Alignment must be non-zero.");
-		if (alignment & (alignment - 1)) Fatal("AlignUp: Alignment not a power of 2.");
-
-		uint64_t alignMask = alignment - 1;
-		if (value & alignMask) // Not aligned
-		{
-			return (value & ~alignMask) + alignment;
-		}
-		else
-		{
-			return value; // Already aligned
-		}
-	}
-
-	bool IsPowerOf2(uint64_t value)
-	{
-		if (value == 0) return false;
-		return ((value & (value - 1)) == 0);
-	}
-
-	float Lerp(float a, float b, float t)
-	{
-		if (t <= 0.0f) return a;
-		if (t >= 1.0f) return b;
-		return a + (b - a) * t;
 	}
 
 } // namespace ig

@@ -633,6 +633,7 @@ namespace ig
 		BarrierSync syncBefore, BarrierAccess accessBefore, BarrierLayout layoutBefore,
 		BarrierSync syncAfter, BarrierAccess accessAfter, BarrierLayout layoutAfter, bool discard)
 	{
+		if (texture.GetUsage() == TextureUsage::Readable) return;
 		if (impl.numTextureBarriers >= MAX_QUEUED_BARRIERS_PER_TYPE) FlushBarriers();
 
 		D3D12_TEXTURE_BARRIER& barrier = impl.textureBarriers[impl.numTextureBarriers];
@@ -644,7 +645,7 @@ namespace ig
 		barrier.LayoutBefore = (D3D12_BARRIER_LAYOUT)layoutBefore;
 		barrier.LayoutAfter = (D3D12_BARRIER_LAYOUT)layoutAfter;
 		barrier.Flags = discard ? D3D12_TEXTURE_BARRIER_FLAG_DISCARD : D3D12_TEXTURE_BARRIER_FLAG_NONE;
-		barrier.Subresources.IndexOrFirstMipLevel = 0xffffffff;
+		barrier.Subresources.IndexOrFirstMipLevel = IGLO_UINT32_MAX;
 
 		impl.numTextureBarriers++;
 	}
@@ -654,6 +655,7 @@ namespace ig
 		BarrierSync syncAfter, BarrierAccess accessAfter, BarrierLayout layoutAfter,
 		uint32_t faceIndex, uint32_t mipIndex, bool discard)
 	{
+		if (texture.GetUsage() == TextureUsage::Readable) return;
 		if (impl.numTextureBarriers >= MAX_QUEUED_BARRIERS_PER_TYPE) FlushBarriers();
 
 		D3D12_TEXTURE_BARRIER& barrier = impl.textureBarriers[impl.numTextureBarriers];
@@ -893,37 +895,63 @@ namespace ig
 		impl.graphicsCommandList->Dispatch(threadGroupCountX, threadGroupCountY, threadGroupCountZ);
 	}
 
-	void CommandList::Impl_CopyTexture(const Texture& source, const Texture& destination)
+	void CommandList::Impl_CopyTexture(const Texture& src, const Texture& dest)
 	{
-		impl.graphicsCommandList->CopyResource(destination.GetD3D12Resource(), source.GetD3D12Resource());
+		impl.graphicsCommandList->CopyResource(dest.GetD3D12Resource(), src.GetD3D12Resource());
 	}
 
-	void CommandList::Impl_CopyTextureSubresource(const Texture& source, uint32_t sourceFaceIndex, uint32_t sourceMipIndex,
-		const Texture& destination, uint32_t destFaceIndex, uint32_t destMipIndex)
+	void CommandList::Impl_CopyTextureSubresource(
+		const Texture& src, uint32_t srcFaceIndex, uint32_t srcMipIndex,
+		const Texture& dest, uint32_t destFaceIndex, uint32_t destMipIndex)
 	{
 		D3D12_TEXTURE_COPY_LOCATION srcLoc = {};
 		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-		srcLoc.pResource = source.GetD3D12Resource();
-		srcLoc.SubresourceIndex = (sourceFaceIndex * source.GetMipLevels()) + sourceMipIndex;
+		srcLoc.pResource = src.GetD3D12Resource();
+		srcLoc.SubresourceIndex = (srcFaceIndex * src.GetMipLevels()) + srcMipIndex;
 
 		D3D12_TEXTURE_COPY_LOCATION destLoc = {};
 		destLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-		destLoc.pResource = destination.GetD3D12Resource();
-		destLoc.SubresourceIndex = (destFaceIndex * destination.GetMipLevels()) + destMipIndex;
+		destLoc.pResource = dest.GetD3D12Resource();
+		destLoc.SubresourceIndex = (destFaceIndex * dest.GetMipLevels()) + destMipIndex;
 
 		impl.graphicsCommandList->CopyTextureRegion(&destLoc, 0, 0, 0, &srcLoc, nullptr);
 	}
 
-	void CommandList::Impl_CopyTextureToReadableTexture(const Texture& source, const Texture& destination)
+	void CommandList::Impl_CopyTextureRegion(
+		const Texture& src, TextureCopyLocation srcLocation,
+		const Texture& dest, TextureCopyLocation destLocation, Extent2D regionExtent)
 	{
-		D3D12_RESOURCE_DESC desc = source.GetD3D12Resource()->GetDesc();
-		uint32_t numSubResources = source.GetNumFaces() * source.GetMipLevels();
+		D3D12_TEXTURE_COPY_LOCATION srcLoc = {};
+		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		srcLoc.pResource = src.GetD3D12Resource();
+		srcLoc.SubresourceIndex = (srcLocation.faceIndex * src.GetMipLevels()) + srcLocation.mipIndex;
+
+		D3D12_TEXTURE_COPY_LOCATION destLoc = {};
+		destLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		destLoc.pResource = dest.GetD3D12Resource();
+		destLoc.SubresourceIndex = (destLocation.faceIndex * dest.GetMipLevels()) + destLocation.mipIndex;
+
+		D3D12_BOX srcBox = {};
+		srcBox.left = srcLocation.offsetX;
+		srcBox.top = srcLocation.offsetY;
+		srcBox.front = 0;
+		srcBox.right = srcLocation.offsetX + regionExtent.width;
+		srcBox.bottom = srcLocation.offsetY + regionExtent.height;
+		srcBox.back = 1;
+
+		impl.graphicsCommandList->CopyTextureRegion(&destLoc, destLocation.offsetX, destLocation.offsetY, 0, &srcLoc, &srcBox);
+	}
+
+	void CommandList::Impl_CopyTextureToReadableTexture(const Texture& src, const Texture& dest)
+	{
+		D3D12_RESOURCE_DESC desc = src.GetD3D12Resource()->GetDesc();
+		uint32_t numSubResources = src.GetNumFaces() * src.GetMipLevels();
 		uint64_t currentOffset = 0;
 		for (uint32_t i = 0; i < numSubResources; i++)
 		{
 			D3D12_TEXTURE_COPY_LOCATION srcLoc = {};
 			srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-			srcLoc.pResource = source.GetD3D12Resource();
+			srcLoc.pResource = src.GetD3D12Resource();
 			srcLoc.SubresourceIndex = i;
 
 			D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
@@ -932,7 +960,7 @@ namespace ig
 
 			D3D12_TEXTURE_COPY_LOCATION destLoc = {};
 			destLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-			destLoc.pResource = destination.GetD3D12Resource();
+			destLoc.pResource = dest.GetD3D12Resource();
 			destLoc.PlacedFootprint = footprint;
 			destLoc.PlacedFootprint.Offset = currentOffset;
 			currentOffset += AlignUp(totalBytes, context.GetGraphicsSpecs().bufferPlacementAlignments.textureRowPitch);
@@ -941,17 +969,40 @@ namespace ig
 		}
 	}
 
-	void CommandList::CopyBuffer(const Buffer& source, const Buffer& destination)
+	void CommandList::Impl_CopyTextureSubresourceToReadableTexture(const Texture& src,
+		uint32_t srcFaceIndex, uint32_t srcMipIndex, const Texture& dest)
 	{
-		impl.graphicsCommandList->CopyResource(destination.GetD3D12Resource(), source.GetD3D12Resource());
+		D3D12_RESOURCE_DESC srcDesc = src.GetD3D12Resource()->GetDesc();
+		uint32_t srcSubresourceIndex = (srcFaceIndex * src.GetMipLevels()) + srcMipIndex;
+
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+		context.GetD3D12Device()->GetCopyableFootprints(&srcDesc, srcSubresourceIndex, 1, 0, &footprint, nullptr, nullptr, nullptr);
+
+		D3D12_TEXTURE_COPY_LOCATION srcLoc = {};
+		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		srcLoc.pResource = src.GetD3D12Resource();
+		srcLoc.SubresourceIndex = srcSubresourceIndex;
+
+		D3D12_TEXTURE_COPY_LOCATION destLoc = {};
+		destLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		destLoc.pResource = dest.GetD3D12Resource();
+		destLoc.PlacedFootprint = footprint;
+		destLoc.PlacedFootprint.Offset = 0;
+
+		impl.graphicsCommandList->CopyTextureRegion(&destLoc, 0, 0, 0, &srcLoc, nullptr);
 	}
 
-	void CommandList::CopyTempBufferToTexture(const TempBuffer& source, const Texture& destination)
+	void CommandList::CopyBuffer(const Buffer& src, const Buffer& dest)
 	{
-		D3D12_RESOURCE_DESC desc = destination.GetD3D12Resource()->GetDesc();
+		impl.graphicsCommandList->CopyResource(dest.GetD3D12Resource(), src.GetD3D12Resource());
+	}
+
+	void CommandList::CopyTempBufferToTexture(const TempBuffer& src, const Texture& dest)
+	{
+		D3D12_RESOURCE_DESC desc = dest.GetD3D12Resource()->GetDesc();
 		uint32_t numSubResources = desc.MipLevels * desc.DepthOrArraySize;
 
-		uint64_t currentOffset = source.offset;
+		uint64_t currentOffset = src.offset;
 		for (uint32_t i = 0; i < numSubResources; i++)
 		{
 			D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
@@ -960,24 +1011,24 @@ namespace ig
 
 			D3D12_TEXTURE_COPY_LOCATION srcLoc = {};
 			srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-			srcLoc.pResource = source.impl.resource;
+			srcLoc.pResource = src.impl.resource;
 			srcLoc.PlacedFootprint = footprint;
 			srcLoc.PlacedFootprint.Offset = currentOffset;
 			currentOffset += AlignUp(totalBytes, context.GetGraphicsSpecs().bufferPlacementAlignments.textureRowPitch);
 
 			D3D12_TEXTURE_COPY_LOCATION destLoc = {};
 			destLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-			destLoc.pResource = destination.GetD3D12Resource();
+			destLoc.pResource = dest.GetD3D12Resource();
 			destLoc.SubresourceIndex = i;
 
 			impl.graphicsCommandList->CopyTextureRegion(&destLoc, 0, 0, 0, &srcLoc, nullptr);
 		}
 	}
 
-	void CommandList::CopyTempBufferToTextureSubresource(const TempBuffer& source, const Texture& destination, uint32_t destFaceIndex, uint32_t destMipIndex)
+	void CommandList::CopyTempBufferToTextureSubresource(const TempBuffer& src, const Texture& dest, uint32_t destFaceIndex, uint32_t destMipIndex)
 	{
-		D3D12_RESOURCE_DESC desc = destination.GetD3D12Resource()->GetDesc();
-		uint32_t subResourceIndex = (destFaceIndex * destination.GetMipLevels()) + destMipIndex;
+		D3D12_RESOURCE_DESC desc = dest.GetD3D12Resource()->GetDesc();
+		uint32_t subResourceIndex = (destFaceIndex * dest.GetMipLevels()) + destMipIndex;
 
 		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
 		uint64_t totalBytes = 0;
@@ -985,29 +1036,29 @@ namespace ig
 
 		D3D12_TEXTURE_COPY_LOCATION srcLoc = {};
 		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-		srcLoc.pResource = source.impl.resource;
+		srcLoc.pResource = src.impl.resource;
 		srcLoc.PlacedFootprint = footprint;
-		srcLoc.PlacedFootprint.Offset = source.offset;
+		srcLoc.PlacedFootprint.Offset = src.offset;
 
 		D3D12_TEXTURE_COPY_LOCATION destLoc = {};
 		destLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-		destLoc.pResource = destination.GetD3D12Resource();
+		destLoc.pResource = dest.GetD3D12Resource();
 		destLoc.SubresourceIndex = subResourceIndex;
 
 		impl.graphicsCommandList->CopyTextureRegion(&destLoc, 0, 0, 0, &srcLoc, nullptr);
 	}
 
-	void CommandList::CopyTempBufferToBuffer(const TempBuffer& source, const Buffer& destination)
+	void CommandList::CopyTempBufferToBuffer(const TempBuffer& src, const Buffer& dest)
 	{
-		impl.graphicsCommandList->CopyBufferRegion(destination.GetD3D12Resource(), 0, source.impl.resource,
-			source.offset, destination.GetSize());
+		impl.graphicsCommandList->CopyBufferRegion(dest.GetD3D12Resource(), 0, src.impl.resource, src.offset, dest.GetSize());
 	}
 
-	void CommandList::ResolveTexture(const Texture& source, const Texture& destination)
+	void CommandList::ResolveTexture(const Texture& src, const Texture& dest)
 	{
 		//TODO: Add support for resolving cubemaps
-		impl.graphicsCommandList->ResolveSubresource(destination.GetD3D12Resource(), 0, source.GetD3D12Resource(), 0,
-			GetFormatInfoDXGI(source.GetFormat()).dxgiFormat);
+		impl.graphicsCommandList->ResolveSubresource(
+			dest.GetD3D12Resource(), 0,
+			src.GetD3D12Resource(), 0, GetFormatInfoDXGI(src.GetFormat()).dxgiFormat);
 	}
 
 	void Texture::Impl_Destroy()
@@ -1218,7 +1269,7 @@ namespace ig
 		if (createSRV)
 		{
 			impl.srv = heap.AllocatePersistent(DescriptorType::Resource);
-			D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = GenerateD3D12Desc_SRV(desc.format, desc.msaa, desc.mipLevels, desc.numFaces, desc.isCubemap);
+			D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = GenerateD3D12Desc_SRV(desc.format, desc.msaa, desc.isCubemap, desc.numFaces);
 			device->CreateShaderResourceView(impl.resource.Get(), &srvDesc, heap.GetD3D12CPUHandle(impl.srv));
 		}
 
@@ -1265,10 +1316,12 @@ namespace ig
 		return impl.resource.Get();
 	}
 
-	D3D12_SHADER_RESOURCE_VIEW_DESC Texture::GenerateD3D12Desc_SRV(Format format, MSAA msaa,
-		uint32_t mipLevels, uint32_t numFaces, bool isCubemap)
+	D3D12_SHADER_RESOURCE_VIEW_DESC Texture::GenerateD3D12Desc_SRV(Format format, MSAA msaa, bool isCubemap, uint32_t numFaces,
+		uint32_t baseMip, uint32_t mipLevels)
 	{
 		assert((!isCubemap || numFaces % 6 == 0) && "If cubemap, numFaces must be a multiple of 6");
+		assert((!isCubemap || msaa == MSAA::Disabled) && "No multisampled cube SRV dimension exists");
+		assert((msaa == MSAA::Disabled || baseMip == 0) && "MSAA SRVs are single-mip");
 
 		D3D12_SHADER_RESOURCE_VIEW_DESC out = {};
 		out.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -1282,12 +1335,14 @@ namespace ig
 				{
 					out.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
 					out.TextureCube.MipLevels = mipLevels;
+					out.TextureCube.MostDetailedMip = baseMip;
 				}
 				else
 				{
 					out.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
 					out.TextureCubeArray.MipLevels = mipLevels;
 					out.TextureCubeArray.NumCubes = numFaces / 6;
+					out.TextureCubeArray.MostDetailedMip = baseMip;
 				}
 			}
 			else
@@ -1296,12 +1351,14 @@ namespace ig
 				{
 					out.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 					out.Texture2D.MipLevels = mipLevels;
+					out.Texture2D.MostDetailedMip = baseMip;
 				}
 				else
 				{
 					out.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
 					out.Texture2DArray.MipLevels = mipLevels;
 					out.Texture2DArray.ArraySize = numFaces;
+					out.Texture2DArray.MostDetailedMip = baseMip;
 				}
 			}
 		}
@@ -1329,8 +1386,10 @@ namespace ig
 		return out;
 	}
 
-	D3D12_UNORDERED_ACCESS_VIEW_DESC Texture::GenerateD3D12Desc_UAV(Format format, MSAA msaa, uint32_t numFaces)
+	D3D12_UNORDERED_ACCESS_VIEW_DESC Texture::GenerateD3D12Desc_UAV(Format format, MSAA msaa, uint32_t numFaces, uint32_t mipIndex)
 	{
+		assert((msaa == MSAA::Disabled || mipIndex == 0) && "MSAA UAVs are mip 0 only");
+
 		D3D12_UNORDERED_ACCESS_VIEW_DESC out = {};
 		out.Format = GetFormatInfoDXGI(format).dxgiFormat;
 
@@ -1341,7 +1400,7 @@ namespace ig
 			{
 				out.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
 				out.Texture2DArray.ArraySize = numFaces;
-				out.Texture2DArray.MipSlice = 0;
+				out.Texture2DArray.MipSlice = mipIndex;
 				out.Texture2DArray.FirstArraySlice = 0;
 			}
 			else
@@ -1356,7 +1415,7 @@ namespace ig
 			if (msaa == MSAA::Disabled)
 			{
 				out.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-				out.Texture2D.MipSlice = 0;
+				out.Texture2D.MipSlice = mipIndex;
 			}
 			else
 			{
@@ -1367,8 +1426,10 @@ namespace ig
 		return out;
 	}
 
-	D3D12_RENDER_TARGET_VIEW_DESC Texture::GenerateD3D12Desc_RTV(Format format, MSAA msaa, uint32_t numFaces)
+	D3D12_RENDER_TARGET_VIEW_DESC Texture::GenerateD3D12Desc_RTV(Format format, MSAA msaa, uint32_t numFaces, uint32_t mipIndex)
 	{
+		assert((msaa == MSAA::Disabled || mipIndex == 0) && "MSAA RTVs are mip 0 only");
+
 		D3D12_RENDER_TARGET_VIEW_DESC out = {};
 		out.Format = GetFormatInfoDXGI(format).dxgiFormat;
 
@@ -1379,7 +1440,7 @@ namespace ig
 			{
 				out.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
 				out.Texture2DArray.ArraySize = numFaces;
-				out.Texture2DArray.MipSlice = 0;
+				out.Texture2DArray.MipSlice = mipIndex;
 				out.Texture2DArray.FirstArraySlice = 0;
 				out.Texture2DArray.PlaneSlice = 0;
 			}
@@ -1395,7 +1456,7 @@ namespace ig
 			if (msaa == MSAA::Disabled)
 			{
 				out.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
-				out.Texture2D.MipSlice = 0;
+				out.Texture2D.MipSlice = mipIndex;
 				out.Texture2D.PlaneSlice = 0;
 			}
 			else
@@ -1407,8 +1468,10 @@ namespace ig
 		return out;
 	}
 
-	D3D12_DEPTH_STENCIL_VIEW_DESC Texture::GenerateD3D12Desc_DSV(Format format, MSAA msaa, uint32_t numFaces)
+	D3D12_DEPTH_STENCIL_VIEW_DESC Texture::GenerateD3D12Desc_DSV(Format format, MSAA msaa, uint32_t numFaces, uint32_t mipIndex)
 	{
+		assert((msaa == MSAA::Disabled || mipIndex == 0) && "MSAA DSVs are mip 0 only");
+
 		D3D12_DEPTH_STENCIL_VIEW_DESC out = {};
 		out.Format = GetFormatInfoDXGI(format).dxgiFormat;
 		out.Flags = D3D12_DSV_FLAG_NONE;
@@ -1420,7 +1483,7 @@ namespace ig
 			{
 				out.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
 				out.Texture2DArray.ArraySize = numFaces;
-				out.Texture2DArray.MipSlice = 0;
+				out.Texture2DArray.MipSlice = mipIndex;
 				out.Texture2DArray.FirstArraySlice = 0;
 			}
 			else
@@ -1435,7 +1498,7 @@ namespace ig
 			if (msaa == MSAA::Disabled)
 			{
 				out.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-				out.Texture2D.MipSlice = 0;
+				out.Texture2D.MipSlice = mipIndex;
 			}
 			else
 			{
@@ -1444,6 +1507,31 @@ namespace ig
 		}
 
 		return out;
+	}
+
+	void Texture::Impl_ReadPixels(Image& destImage, uint32_t frameIndex)
+	{
+		assert(implPerFrame[frameIndex].mapped);
+
+		byte* srcPtr = (byte*)implPerFrame[frameIndex].mapped;
+		byte* destPtr = (byte*)destImage.GetPixels();
+
+		const uint32_t textureRowPitch = context.GetGraphicsSpecs().bufferPlacementAlignments.textureRowPitch;
+		for (uint32_t faceIndex = 0; faceIndex < desc.numFaces; faceIndex++)
+		{
+			for (uint32_t mipIndex = 0; mipIndex < desc.mipLevels; mipIndex++)
+			{
+				size_t srcRowPitch = AlignUp(Image::CalculateMipRowPitch(desc.extent, desc.format, mipIndex), textureRowPitch);
+				size_t destRowPitch = destImage.GetMipRowPitch(mipIndex);
+				for (uint64_t destProgress = 0; destProgress < destImage.GetMipSize(mipIndex); destProgress += destRowPitch)
+				{
+					memcpy(destPtr, srcPtr, destRowPitch);
+					srcPtr += srcRowPitch;
+					destPtr += destRowPitch;
+					assert(destProgress + destRowPitch <= destImage.GetMipSize(mipIndex));
+				}
+			}
+		}
 	}
 
 	void Buffer::Impl_Destroy()
@@ -1821,6 +1909,8 @@ namespace ig
 		impl.heap_DSV = nullptr;
 
 		impl.heap_Reusable_UAV = nullptr;
+		impl.heap_Reusable_RTV = nullptr;
+		impl.heap_Reusable_DSV = nullptr;
 	}
 
 	DetailedResult DescriptorHeap::Impl_Create()
@@ -1867,18 +1957,20 @@ namespace ig
 
 		// Shader-visible descriptor heaps
 		{
-			// Resources
-			D3D12_DESCRIPTOR_HEAP_DESC resHeap = {};
-			resHeap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-			resHeap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-			resHeap.NumDescriptors = CalcTotalDescriptors(limits.persistentResources, limits.tempResourcesPerFrame, maxFramesInFlight);
-			HRESULT hrRes = device->CreateDescriptorHeap(&resHeap, IID_PPV_ARGS(&impl.heap_CBV_SRV_UAV));
+			D3D12_DESCRIPTOR_HEAP_DESC resourceHeap =
+			{
+				.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+				.NumDescriptors = CalcTotalDescriptors(limits.persistentResources, limits.tempResourcesPerFrame, maxFramesInFlight),
+				.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+			};
+			D3D12_DESCRIPTOR_HEAP_DESC samplerHeap =
+			{
+				.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
+				.NumDescriptors = limits.samplers,
+				.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+			};
 
-			// Samplers
-			D3D12_DESCRIPTOR_HEAP_DESC samplerHeap = {};
-			samplerHeap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-			samplerHeap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-			samplerHeap.NumDescriptors = limits.samplers;
+			HRESULT hrRes = device->CreateDescriptorHeap(&resourceHeap, IID_PPV_ARGS(&impl.heap_CBV_SRV_UAV));
 			HRESULT hrSampler = device->CreateDescriptorHeap(&samplerHeap, IID_PPV_ARGS(&impl.heap_Samplers));
 
 			if (FAILED(hrRes) || FAILED(hrSampler))
@@ -1889,13 +1981,16 @@ namespace ig
 
 		// Non-shader-visible descriptor heaps
 		{
-			D3D12_DESCRIPTOR_HEAP_DESC rtvDesc = {};
-			rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-			rtvDesc.NumDescriptors = limits.renderTextures;
-
-			D3D12_DESCRIPTOR_HEAP_DESC dsvDesc = {};
-			dsvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-			dsvDesc.NumDescriptors = limits.depthBuffers;
+			D3D12_DESCRIPTOR_HEAP_DESC rtvDesc =
+			{
+				.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+				.NumDescriptors = limits.renderTextures,
+			};
+			D3D12_DESCRIPTOR_HEAP_DESC dsvDesc =
+			{
+				.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+				.NumDescriptors = limits.depthBuffers,
+			};
 
 			HRESULT hrRTV = device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&impl.heap_RTV));
 			HRESULT hrDSV = device->CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(&impl.heap_DSV));
@@ -1908,13 +2003,27 @@ namespace ig
 
 		// Reusable non-shader-visible descriptor heaps
 		{
-			D3D12_DESCRIPTOR_HEAP_DESC uavDesc = {};
-			uavDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; // We just need the UAV
-			uavDesc.NumDescriptors = 1;
+			D3D12_DESCRIPTOR_HEAP_DESC uavDesc =
+			{
+				.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, // We just need the UAV
+				.NumDescriptors = 1,
+			};
+			D3D12_DESCRIPTOR_HEAP_DESC rtvDesc =
+			{
+				.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+				.NumDescriptors = MAX_SIMULTANEOUS_RENDER_TARGETS,
+			};
+			D3D12_DESCRIPTOR_HEAP_DESC dsvDesc =
+			{
+				.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+				.NumDescriptors = 1,
+			};
 
 			HRESULT hrUAV = device->CreateDescriptorHeap(&uavDesc, IID_PPV_ARGS(&impl.heap_Reusable_UAV));
+			HRESULT hrRTV = device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&impl.heap_Reusable_RTV));
+			HRESULT hrDSV = device->CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(&impl.heap_Reusable_DSV));
 
-			if (FAILED(hrUAV))
+			if (FAILED(hrUAV) || FAILED(hrRTV) || FAILED(hrDSV))
 			{
 				return DetailedResult::Fail("Failed to create reusable descriptor heaps.");
 			}
@@ -1947,6 +2056,14 @@ namespace ig
 	D3D12_CPU_DESCRIPTOR_HANDLE DescriptorHeap::GetD3D12CPUHandle_Reusable_UAV() const
 	{
 		return impl.heap_Reusable_UAV->GetCPUDescriptorHandleForHeapStart();
+	}
+	D3D12_CPU_DESCRIPTOR_HANDLE DescriptorHeap::GetD3D12CPUHandle_Reusable_RTV() const
+	{
+		return impl.heap_Reusable_RTV->GetCPUDescriptorHandleForHeapStart();
+	}
+	D3D12_CPU_DESCRIPTOR_HANDLE DescriptorHeap::GetD3D12CPUHandle_Reusable_DSV() const
+	{
+		return impl.heap_Reusable_DSV->GetCPUDescriptorHandleForHeapStart();
 	}
 
 	ID3D12DescriptorHeap* DescriptorHeap::GetD3D12DescriptorHeap(DescriptorType type) const
@@ -1992,7 +2109,7 @@ namespace ig
 		return out;
 	}
 
-	uint32_t IGLOContext::Impl_GetMaxMultiSampleCount(Format textureFormat) const
+	uint32_t IGLOContext::Impl_GetMaxMSAA(Format textureFormat) const
 	{
 		DXGI_FORMAT dxgiFormat = GetFormatInfoDXGI(textureFormat).dxgiFormat;
 
@@ -2024,6 +2141,58 @@ namespace ig
 	{
 		// D3D12 allows changing present modes dynamically without recreating the swapchain.
 		swapChain.presentMode = presentMode;
+	}
+
+	void IGLOContext::Impl_Present()
+	{
+		HRESULT hr = 0;
+		switch (swapChain.presentMode)
+		{
+		case PresentMode::Immediate:
+			hr = graphics.swapChain->Present(0, DXGI_PRESENT_ALLOW_TEARING);
+			break;
+		case PresentMode::Mailbox:
+			hr = graphics.swapChain->Present(0, 0);
+			break;
+		case PresentMode::Vsync:
+			hr = graphics.swapChain->Present(1, 0);
+			break;
+		case PresentMode::VsyncHalf:
+			hr = graphics.swapChain->Present(2, 0);
+			break;
+		default:
+			Log(LogType::Error, "Presentation failed. Reason: Invalid present mode.");
+			break;
+		}
+		if (FAILED(hr))
+		{
+			Log(LogType::Error, D3D12ErrorMsg("IDXGISwapChain::Present", hr));
+		}
+	}
+
+	bool IGLOContext::PollDeviceLost()
+	{
+		HRESULT hr = graphics.device->GetDeviceRemovedReason();
+		if (FAILED(hr)) return true;
+		return false;
+	}
+
+	void IGLOContext::PostPresent()
+	{
+		// Wait until the swap chain is ready to present the next frame.
+		// This ensures that the value passed to SetMaximumFrameLatency() is respected.
+		// Waiting for this at the start of the next frame reduces input latency.
+		// Info:
+		// https://learn.microsoft.com/en-us/windows/uwp/gaming/reduce-latency-with-dxgi-1-3-swap-chains
+		// https://www.intel.com/content/www/us/en/developer/articles/code-sample/sample-application-for-direct3d-12-flip-model-swap-chains.html
+		HANDLE swapchainWaitableObject = graphics.swapChain->GetFrameLatencyWaitableObject();
+		WaitForSingleObjectEx(swapchainWaitableObject, 1000, true);
+	}
+
+	void IGLOContext::AttemptRepairSwapChain()
+	{
+		// "Repairing" a swapchain in D3D12 by simply recreating it is futile.
+		// If swapchain failed to create, the solution is for user to stop using invalid settings.
 	}
 
 	void IGLOContext::DestroySwapChainResources()
@@ -2144,6 +2313,7 @@ namespace ig
 			}
 		}
 
+		swapChain.isValid = true;
 		return DetailedResult::Success();
 	}
 
@@ -2165,6 +2335,8 @@ namespace ig
 
 		WaitForIdleDevice();
 
+		swapChain.hasPresented = false;
+		swapChain.isValid = false;
 		window.activeResizing = false;
 		window.activeMenuLoop = false;
 
@@ -2234,6 +2406,8 @@ namespace ig
 				swapChain.wrapped_sRGB_opposite.push_back(std::move(Texture::CreateWrapped(*this, desc, impl)));
 			}
 		}
+
+		swapChain.isValid = true;
 
 		commandQueue->SubmitSignal(CommandListType::Graphics);
 		WaitForIdleDevice();
